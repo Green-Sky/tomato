@@ -49,7 +49,6 @@ bool mimeIsImage(const char* mime_type) {
 		return false;
 	}
 
-	std::string_view mt_sv {mime_type};
 	auto it = std::find(image_mime_types.cbegin(), image_mime_types.cend(), mime_type);
 
 	return it != image_mime_types.cend();
@@ -60,10 +59,9 @@ bool mimeIsFileList(const char* mime_type) {
 		return false;
 	}
 
-	std::string_view mt_sv {mime_type};
 	auto it = std::find(file_list_mime_types.cbegin(), file_list_mime_types.cend(), mime_type);
 
-	return it != image_mime_types.cend();
+	return it != file_list_mime_types.cend();
 }
 
 std::string file_path_url_escape(const std::string&& value) {
