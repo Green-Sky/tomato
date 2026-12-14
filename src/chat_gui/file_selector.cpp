@@ -158,45 +158,85 @@ void FileSelector::render(void) {
 								break; case SortID::name:
 									if (sorts_specs->Specs->SortDirection == ImGuiSortDirection_Descending) {
 										std::sort(dirs.begin(), dirs.end(), [](const auto& a, const auto& b) -> bool {
-											return a.path() < b.path();
+											try {
+												return a.path() < b.path();
+											} catch (...) {
+												return true;
+											}
 										});
 										std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) -> bool {
-											return a.path().filename() < b.path().filename();
+											try {
+												return a.path().filename() < b.path().filename();
+											} catch (...) {
+												return true;
+											}
 										});
 									} else {
 										std::sort(dirs.begin(), dirs.end(), [](const auto& a, const auto& b) -> bool {
-											return a.path() > b.path();
+											try {
+												return a.path() > b.path();
+											} catch (...) {
+												return true;
+											}
 										});
 										std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) -> bool {
-											return a.path().filename() > b.path().filename();
+											try {
+												return a.path().filename() > b.path().filename();
+											} catch (...) {
+												return true;
+											}
 										});
 									}
 								break; case SortID::size:
 									if (sorts_specs->Specs->SortDirection == ImGuiSortDirection_Descending) {
 										// TODO: sort dirs?
 										std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) -> bool {
-											return a.file_size() < b.file_size();
+											try {
+												return a.file_size() < b.file_size();
+											} catch (...) {
+												return true;
+											}
 										});
 									} else {
 										// TODO: sort dirs?
 										std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) -> bool {
-											return a.file_size() > b.file_size();
+											try {
+												return a.file_size() > b.file_size();
+											} catch (...) {
+												return true;
+											}
 										});
 									}
 								break; case SortID::date:
 									if (sorts_specs->Specs->SortDirection == ImGuiSortDirection_Descending) {
 										std::sort(dirs.begin(), dirs.end(), [](const auto& a, const auto& b) -> bool {
-											return a.last_write_time() < b.last_write_time();
+											try {
+												return a.last_write_time() < b.last_write_time();
+											} catch (...) {
+												return true;
+											}
 										});
 										std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) -> bool {
-											return a.last_write_time() < b.last_write_time();
+											try {
+												return a.last_write_time() < b.last_write_time();
+											} catch (...) {
+												return true;
+											}
 										});
 									} else {
 										std::sort(dirs.begin(), dirs.end(), [](const auto& a, const auto& b) -> bool {
-											return a.last_write_time() > b.last_write_time();
+											try {
+												return a.last_write_time() > b.last_write_time();
+											} catch (...) {
+												return true;
+											}
 										});
 										std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) -> bool {
-											return a.last_write_time() > b.last_write_time();
+											try {
+												return a.last_write_time() > b.last_write_time();
+											} catch (...) {
+												return true;
+											}
 										});
 									}
 								break; default: ;
