@@ -191,52 +191,34 @@ void FileSelector::render(void) {
 									if (sorts_specs->Specs->SortDirection == ImGuiSortDirection_Descending) {
 										// TODO: sort dirs?
 										std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) -> bool {
-											try {
-												return a.file_size() < b.file_size();
-											} catch (...) {
-												return true;
-											}
+											std::error_code ec;
+											return a.file_size(ec) < b.file_size(ec);
 										});
 									} else {
 										// TODO: sort dirs?
 										std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) -> bool {
-											try {
-												return a.file_size() > b.file_size();
-											} catch (...) {
-												return true;
-											}
+											std::error_code ec;
+											return a.file_size(ec) > b.file_size(ec);
 										});
 									}
 								break; case SortID::date:
 									if (sorts_specs->Specs->SortDirection == ImGuiSortDirection_Descending) {
 										std::sort(dirs.begin(), dirs.end(), [](const auto& a, const auto& b) -> bool {
-											try {
-												return a.last_write_time() < b.last_write_time();
-											} catch (...) {
-												return true;
-											}
+											std::error_code ec;
+											return a.last_write_time(ec) < b.last_write_time(ec);
 										});
 										std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) -> bool {
-											try {
-												return a.last_write_time() < b.last_write_time();
-											} catch (...) {
-												return true;
-											}
+											std::error_code ec;
+											return a.last_write_time(ec) < b.last_write_time(ec);
 										});
 									} else {
 										std::sort(dirs.begin(), dirs.end(), [](const auto& a, const auto& b) -> bool {
-											try {
-												return a.last_write_time() > b.last_write_time();
-											} catch (...) {
-												return true;
-											}
+											std::error_code ec;
+											return a.last_write_time(ec) > b.last_write_time(ec);
 										});
 										std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) -> bool {
-											try {
-												return a.last_write_time() > b.last_write_time();
-											} catch (...) {
-												return true;
-											}
+											std::error_code ec;
+											return a.last_write_time(ec) > b.last_write_time(ec);
 										});
 									}
 								break; default: ;
