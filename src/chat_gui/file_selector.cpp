@@ -138,7 +138,15 @@ void FileSelector::render(void) {
 			}
 
 			if (start_new_collection_task) {
-				_future_cache = std::async(std::launch::async, [path = current_path, sorts_specs = ImGui::TableGetSortSpecs()](void) -> CachedData {
+				const auto* sorts_specs = ImGui::TableGetSortSpecs();
+				const bool do_sorting = sorts_specs != nullptr && sorts_specs->SpecsCount >= 1;
+				ImGuiTableColumnSortSpecs sort_spec_spec;
+				if (do_sorting) {
+					// copy the first sort spec
+					sort_spec_spec = *sorts_specs->Specs;
+				}
+
+				_future_cache = std::async(std::launch::async, [path = current_path, do_sorting, sort_spec_spec](void) -> CachedData {
 					CachedData cd;
 					cd.file_path = path;
 					auto& dirs = cd.dirs;
@@ -153,10 +161,10 @@ void FileSelector::render(void) {
 						}
 
 						// do sorting here
-						if (sorts_specs != nullptr && sorts_specs->SpecsCount >= 1) {
-							switch (static_cast<SortID>(sorts_specs->Specs->ColumnUserID)) {
+						if (do_sorting) {
+							switch (static_cast<SortID>(sort_spec_spec.ColumnUserID)) {
 								break; case SortID::name:
-									if (sorts_specs->Specs->SortDirection == ImGuiSortDirection_Descending) {
+									if (sort_spec_spec.SortDirection == ImGuiSortDirection_Descending) {
 										std::sort(dirs.begin(), dirs.end(), [](const auto& a, const auto& b) -> bool {
 											try {
 												return a.path() < b.path();
@@ -188,7 +196,7 @@ void FileSelector::render(void) {
 										});
 									}
 								break; case SortID::size:
-									if (sorts_specs->Specs->SortDirection == ImGuiSortDirection_Descending) {
+									if (sort_spec_spec.SortDirection == ImGuiSortDirection_Descending) {
 										// TODO: sort dirs?
 										std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) -> bool {
 											std::error_code ec;
@@ -202,7 +210,7 @@ void FileSelector::render(void) {
 										});
 									}
 								break; case SortID::date:
-									if (sorts_specs->Specs->SortDirection == ImGuiSortDirection_Descending) {
+									if (sort_spec_spec.SortDirection == ImGuiSortDirection_Descending) {
 										std::sort(dirs.begin(), dirs.end(), [](const auto& a, const auto& b) -> bool {
 											std::error_code ec;
 											return a.last_write_time(ec) < b.last_write_time(ec);
