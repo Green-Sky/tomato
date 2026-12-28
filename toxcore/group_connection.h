@@ -67,11 +67,15 @@ uint16_t gcc_get_array_index(uint64_t message_id);
  */
 bool gcc_handle_ack(const Logger *_Nonnull log, const Memory *_Nonnull mem, GC_Connection *_Nonnull gconn, uint64_t message_id);
 
+/** @brief Return true if the peer acked all our lossless packets. */
+bool gcc_all_acked(const GC_Connection *_Nonnull gconn);
+
 /** @brief Sets the send_message_id and send_array_start for `gconn` to `id`.
  *
- * This should only be used to initialize a new lossless connection.
+ * This should only be used to initialize a new lossless connection or session.
+ * Messages still in the send array belong to the old one, so they are dropped.
  */
-void gcc_set_send_message_id(GC_Connection *_Nonnull gconn, uint64_t id);
+void gcc_set_send_message_id(const Memory *_Nonnull mem, GC_Connection *_Nonnull gconn, uint64_t id);
 
 /** @brief Sets the received_message_id for `gconn` to `id`. */
 void gcc_set_recv_message_id(GC_Connection *_Nonnull gconn, uint64_t id);
@@ -118,8 +122,10 @@ void gcc_resend_packets(const GC_Chat *_Nonnull chat, GC_Connection *_Nonnull gc
  *
  * Puts the result in the shared session key buffer for `gconn`, which must have room for
  * CRYPTO_SHARED_KEY_SIZE bytes. This resulting shared key should be treated as a secret key.
+ *
+ * @return True on success.
  */
-void gcc_make_session_shared_key(GC_Connection *_Nonnull gconn, const uint8_t *_Nonnull sender_pk);
+bool gcc_make_session_shared_key(GC_Connection *_Nonnull gconn, const uint8_t *_Nonnull sender_pk);
 
 /** @brief Return true if we have a direct connection with `gconn`. */
 bool gcc_conn_is_direct(const Mono_Time *_Nonnull mono_time, const GC_Connection *_Nonnull gconn);
@@ -172,7 +178,7 @@ bool gcc_send_lossless_packet_fragments(const GC_Chat *_Nonnull chat, GC_Connect
 int gcc_encrypt_and_send_lossless_packet(const GC_Chat *_Nonnull chat, GC_Connection *_Nonnull gconn, const uint8_t *_Nullable data,
         uint16_t length, uint64_t message_id, uint8_t packet_type);
 /** @brief Called when a peer leaves the group. */
-void gcc_peer_cleanup(const Memory *_Nonnull mem, GC_Connection *_Nonnull gconn);
+void gcc_peer_cleanup(const Memory *_Nonnull mem, const Memory *_Nonnull secure_mem, GC_Connection *_Nonnull gconn);
 
 /** @brief Called on group exit. */
 void gcc_cleanup(const GC_Chat *_Nonnull chat);

@@ -46,11 +46,11 @@ public:
         , onion_announce_(nullptr, [](Onion_Announce *a) { kill_onion_announce(a); })
     {
         // Setup NetCrypto
-        TCP_Proxy_Info proxy_info = {{0}, TCP_PROXY_NONE};
+        TCP_Proxy_Info proxy_info = {{}, TCP_PROXY_NONE};
+        const Net_Crypto_DHT nc_dht = {&DHTWrapper::funcs, dht_wrapper_.get_dht()};
         net_crypto_.reset(new_net_crypto(dht_wrapper_.logger(), &dht_wrapper_.node().c_memory,
             &dht_wrapper_.node().c_random, &dht_wrapper_.node().c_network, dht_wrapper_.mono_time(),
-            dht_wrapper_.networking(), dht_wrapper_.get_dht(), &DHTWrapper::funcs, &proxy_info,
-            net_profile_.get()));
+            dht_wrapper_.networking(), &nc_dht, &proxy_info, net_profile_.get()));
 
         // Setup Onion Client
         onion_client_.reset(new_onion_client(dht_wrapper_.logger(), &dht_wrapper_.node().c_memory,
@@ -59,13 +59,14 @@ public:
 
         // Setup Onion Server
         onion_server_.reset(new_onion(dht_wrapper_.logger(), &dht_wrapper_.node().c_memory,
-            dht_wrapper_.mono_time(), &dht_wrapper_.node().c_random, dht_wrapper_.get_dht(),
-            dht_wrapper_.networking()));
+            &dht_wrapper_.node().c_memory, dht_wrapper_.mono_time(), &dht_wrapper_.node().c_random,
+            dht_wrapper_.get_dht(), dht_wrapper_.networking()));
 
         // Setup Onion Announce
-        onion_announce_.reset(new_onion_announce(dht_wrapper_.logger(),
-            &dht_wrapper_.node().c_memory, &dht_wrapper_.node().c_random, dht_wrapper_.mono_time(),
-            dht_wrapper_.get_dht(), dht_wrapper_.networking()));
+        onion_announce_.reset(
+            new_onion_announce(dht_wrapper_.logger(), &dht_wrapper_.node().c_memory,
+                &dht_wrapper_.node().c_memory, &dht_wrapper_.node().c_random,
+                dht_wrapper_.mono_time(), dht_wrapper_.get_dht(), dht_wrapper_.networking()));
     }
 
     Onion_Client *_Nonnull get_onion_client() { return REQUIRE_NOT_NULL(onion_client_.get()); }

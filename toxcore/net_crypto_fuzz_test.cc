@@ -85,8 +85,8 @@ void TestNetCrypto(Fuzz_Data &input)
         return;
     }
 
-    const Ptr<DHT> dht(new_dht(logger.get(), &node->c_memory, &node->c_random, &node->c_network,
-                           mono_time.get(), net.get(), false, false),
+    const Ptr<DHT> dht(new_dht(logger.get(), &node->c_memory, &node->c_memory, &node->c_random,
+                           &node->c_network, mono_time.get(), net.get(), false, false),
         kill_dht);
     if (dht == nullptr) {
         return;
@@ -98,11 +98,12 @@ void TestNetCrypto(Fuzz_Data &input)
         return;
     }
 
-    const TCP_Proxy_Info proxy_info = {0};
+    const TCP_Proxy_Info proxy_info = {};
 
+    const Net_Crypto_DHT nc_dht = {&dht_funcs, dht.get()};
     const Ptr<Net_Crypto> net_crypto(
         new_net_crypto(logger.get(), &node->c_memory, &node->c_random, &node->c_network,
-            mono_time.get(), net.get(), dht.get(), &dht_funcs, &proxy_info, tcp_np),
+            mono_time.get(), net.get(), &nc_dht, &proxy_info, tcp_np),
         kill_net_crypto);
     if (net_crypto == nullptr) {
         netprof_kill(&node->c_memory, tcp_np);

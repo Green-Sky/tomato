@@ -15,7 +15,7 @@
 #include "logger.h"
 #include "mem.h"
 #include "tox.h"
-#include "tox_event.h"
+#include "tox_event_struct.h"
 #include "tox_private.h"
 #include "tox_struct.h" // IWYU pragma: keep
 
@@ -47,10 +47,8 @@ void tox_events_init(Tox *tox)
     tox->conference_peer_list_changed_callback = nullptr;
     tox->dht_nodes_response_callback = nullptr;
 
-    for (uint32_t i = 0; i < UINT8_MAX + 1; ++i) {
-        tox->friend_lossy_packet_callback_per_pktid[i] = nullptr;
-        tox->friend_lossless_packet_callback_per_pktid[i] = nullptr;
-    }
+    tox_callback_friend_lossy_packet(tox, nullptr);
+    tox_callback_friend_lossless_packet(tox, nullptr);
 
     tox->group_peer_name_callback = nullptr;
     tox->group_peer_status_callback = nullptr;
@@ -193,9 +191,9 @@ void tox_events_dispatch(Tox *tox, Tox_Events *events, void *user_data)
 
     for (uint32_t i = 0; i < size; ++i) {
         const Tox_Event *event = tox_events_get(events, i);
-        const Tox_Event_Type type = tox_event_get_type(event);
+        assert(event != nullptr);
 
-        switch (type) {
+        switch (event->type) {
             case TOX_EVENT_SELF_CONNECTION_STATUS: {
                 tox_events_handle_self_connection_status_dispatch(tox, event->data.self_connection_status, user_data);
                 break;

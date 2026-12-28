@@ -50,6 +50,7 @@ extern "C" {
 #define MAX_GC_PASSWORD_SIZE 32
 #define MAX_GC_SAVED_INVITES 10
 #define MAX_GC_PEERS_DEFAULT 100
+#define MAX_GC_UNCONFIRMED_PEERS 1024
 #define MAX_GC_SAVED_TIMEOUTS 12
 #define GC_MAX_SAVED_PEERS 100
 #define GC_SAVED_PEER_SIZE (ENC_PUBLIC_KEY_SIZE + sizeof(Node_format) + sizeof(IP_Port))
@@ -98,14 +99,21 @@ typedef struct GC_Message_Array_Entry {
     uint64_t last_send_try;
 } GC_Message_Array_Entry;
 
+/** Allocated separately in secure memory, so resizing the peer list doesn't move the keys. */
+typedef struct GC_Session_Keys {
+    uint8_t     secret_key[ENC_SECRET_KEY_SIZE];   /* self session secret key for this peer */
+    uint8_t     shared_key[CRYPTO_SHARED_KEY_SIZE];  /* made with our session sk and peer's session pk */
+    uint8_t     other_shared_key[CRYPTO_SHARED_KEY_SIZE];  /* the old or new shared key during a key rotation */
+} GC_Session_Keys;
+
 typedef struct GC_Connection {
     uint64_t send_message_id;   /* message_id of the next message we send to peer */
 
     uint16_t send_array_start;   /* send_array index of oldest item */
-    GC_Message_Array_Entry *_Nullable send_array;
+    GC_Message_Array_Entry *_Nullable send_array;   /* allocated for the first message we send */
 
     uint64_t received_message_id;   /* message_id of peer's last message to us */
-    GC_Message_Array_Entry *_Nullable recv_array;
+    GC_Message_Array_Entry *_Nullable recv_array;   /* allocated for the first message we store */
 
     uint64_t    last_chunk_id;  /* The message ID of the last packet fragment we received */
 
@@ -113,8 +121,9 @@ typedef struct GC_Connection {
     uint32_t    public_key_hash;   /* Jenkins one at a time hash of peer's real encryption public key */
 
     uint8_t     session_public_key[ENC_PUBLIC_KEY_SIZE];   /* self session public key for this peer */
-    uint8_t     session_secret_key[ENC_SECRET_KEY_SIZE];   /* self session secret key for this peer */
-    uint8_t     session_shared_key[CRYPTO_SHARED_KEY_SIZE];  /* made with our session sk and peer's session pk */
+    GC_Session_Keys *_Nonnull session_keys;
+    uint8_t     peer_session_public_key[ENC_PUBLIC_KEY_SIZE];  /* peer's session pk the shared key is made with */
+    bool        has_shared_key;  /* true once the shared key is made; until then it's all zeros */
 
     int         tcp_connection_num;
     int32_t     friend_number; /* The messenger friend number associated with this group connection. Used to discover the peer's IP/port if it wasn't available during the initial invite. */
@@ -136,6 +145,7 @@ typedef struct GC_Connection {
     uint16_t    synced_roles_checksum;  /* the roles checksum of the last state sync request this peer answered */
     bool        roles_checksum_synced;  /* whether synced_roles_checksum is set */
     bool        sync_requested;  /* whether we asked this peer for its peers */
+    bool        needs_peer_exchange;  /* whether this peer accepted us, but we didn't exchange peer info yet */
     uint16_t    sync_responses;  /* the sync responses this peer sent since we last asked */
     uint8_t     oob_relay_pk[CRYPTO_PUBLIC_KEY_SIZE];
     bool        self_is_closer; /* true if we're "closer" to the chat_id than this peer (uses real pk's) */
@@ -151,6 +161,8 @@ typedef struct GC_Connection {
 
     uint64_t    last_key_rotation;  /* the last time we rotated session keys for this peer */
     bool        pending_key_rotation_request;
+    bool        has_old_shared_key;  /* true if the peer may still use the old key, which is in `other_shared_key` */
+    bool        has_new_shared_key;  /* true if we use the key in `other_shared_key` once the peer does */
 
     bool        pending_delete;  /* true if this peer has been marked for deletion */
     bool        delete_this_iteration;  /* true if this peer should be deleted this do_gc() iteration*/
@@ -204,6 +216,7 @@ typedef enum GC_Conn_State {
     CS_DISCONNECTED = 0x01,  // Not receiving or sending any packets
     CS_CONNECTING   = 0x02,  // Attempting to establish a connection with peers in the group
     CS_CONNECTED    = 0x03,  // Has successfully received a sync response from a peer in the group
+    CS_LEAVING      = 0x04,  // Has left; only waits for the peers to ack our exit message
 } GC_Conn_State;
 
 /** Group privacy states. */
@@ -276,10 +289,21 @@ typedef struct GC_TopicInfo {
     uint8_t     public_sig_key[SIG_PUBLIC_KEY_SIZE];  // Public signature key of the topic setter
 } GC_TopicInfo;
 
+/**
+ * Allocated separately in secure memory, so resizing the group list doesn't move the keys.
+ *
+ * Every entry of the group list has one, from when the entry is added until it is removed.
+ */
+typedef struct GC_Chat_Secrets {
+    Extended_Secret_Key chat_secret_key;  // only used by the founder
+    Extended_Secret_Key self_secret_key;
+} GC_Chat_Secrets;
+
 typedef struct GC_Chat {
     Mono_Time       *_Nonnull mono_time;
     const Logger    *_Nonnull log;
     const Memory    *_Nonnull mem;
+    const Memory    *_Nonnull secure_mem;
     const Random    *_Nonnull rng;
 
     uint32_t        connected_tcp_relays;
@@ -312,10 +336,8 @@ typedef struct GC_Chat {
     int         group_number;
 
     Extended_Public_Key chat_public_key;  // the chat_id is the sig portion
-    Extended_Secret_Key chat_secret_key;  // only used by the founder
-
     Extended_Public_Key self_public_key;
-    Extended_Secret_Key self_secret_key;
+    GC_Chat_Secrets *_Nonnull secrets;
 
     uint64_t    time_connected;
     uint64_t    last_ping_interval;
@@ -351,7 +373,7 @@ typedef struct GC_Chat {
     uint8_t     m_group_public_key[CRYPTO_PUBLIC_KEY_SIZE];  // public key for group's messenger friend connection
     int         friend_connection_id;  // identifier for group's messenger friend connection
 
-    bool        flag_exit;  // true if the group will be deleted after the next do_gc() iteration
+    uint64_t    exit_time;  // when we left the group, in CS_LEAVING
 } GC_Chat;
 
 #ifndef MESSENGER_DEFINED

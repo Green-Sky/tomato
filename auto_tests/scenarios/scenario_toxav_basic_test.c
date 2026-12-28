@@ -1,5 +1,6 @@
 #include "framework/framework.h"
 #include "../../toxav/toxav.h"
+#include "../../toxcore/tox_events.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -141,6 +142,8 @@ static void bob_script(ToxNode *self, void *ctx)
     Toxav_Err_New av_err;
     ToxAV *av = toxav_new(tox, &av_err);
     ck_assert(av_err == TOXAV_ERR_NEW_OK);
+    // A client using the events API may call tox_events_init after toxav_new.
+    tox_events_init(tox);
 
     toxav_callback_call(av, on_call, self);
     toxav_callback_call_state(av, on_call_state, self);
@@ -157,13 +160,19 @@ static void bob_script(ToxNode *self, void *ctx)
     toxav_answer(av, 0, 48, 4000, &answer_err);
     ck_assert(answer_err == TOXAV_ERR_ANSWER_OK);
 
+    // Bob gets audio and video already.
+    Toxav_Err_Call_Control cc_err;
+    toxav_call_control(av, 0, TOXAV_CALL_CONTROL_UNMUTE_AUDIO, &cc_err);
+    ck_assert(cc_err == TOXAV_ERR_CALL_CONTROL_INVALID_TRANSITION);
+    toxav_call_control(av, 0, TOXAV_CALL_CONTROL_SHOW_VIDEO, &cc_err);
+    ck_assert(cc_err == TOXAV_ERR_CALL_CONTROL_INVALID_TRANSITION);
+
     // Wait a bit and hang up
     for (int i = 0; i < 10; i++) {
         toxav_iterate(av);
         tox_scenario_yield(self);
     }
     tox_node_log(self, "Bob: Hanging up...");
-    Toxav_Err_Call_Control cc_err;
     toxav_call_control(av, 0, TOXAV_CALL_CONTROL_CANCEL, &cc_err);
     ck_assert(cc_err == TOXAV_ERR_CALL_CONTROL_OK);
 

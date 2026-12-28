@@ -56,8 +56,8 @@ public:
         // In fuzzing we might ignore assert, but setup should succeed
         node_->endpoint = node_->node->get_primary_socket();
 
-        dht_.reset(new_dht(logger_.get(), &node_->c_memory, &node_->c_random, &node_->c_network,
-            mono_time_.get(), networking_.get(), true, true));
+        dht_.reset(new_dht(logger_.get(), &node_->c_memory, &node_->c_memory, &node_->c_random,
+            &node_->c_network, mono_time_.get(), networking_.get(), true, true));
     }
 
     DHT *_Nonnull get_dht() { return REQUIRE_NOT_NULL(dht_.get()); }
@@ -95,10 +95,11 @@ public:
         , net_crypto_(nullptr, [](Net_Crypto *c) { kill_net_crypto(c); })
         , onion_client_(nullptr, [](Onion_Client *c) { kill_onion_client(c); })
     {
-        TCP_Proxy_Info proxy_info = {{0}, TCP_PROXY_NONE};
+        TCP_Proxy_Info proxy_info = {{}, TCP_PROXY_NONE};
+        const Net_Crypto_DHT nc_dht = {&FuzzDHT::funcs, dht_.get_dht()};
         net_crypto_.reset(new_net_crypto(dht_.logger(), &dht_.node().c_memory,
             &dht_.node().c_random, &dht_.node().c_network, dht_.mono_time(), dht_.networking(),
-            dht_.get_dht(), &FuzzDHT::funcs, &proxy_info, net_profile_.get()));
+            &nc_dht, &proxy_info, net_profile_.get()));
 
         onion_client_.reset(
             new_onion_client(dht_.logger(), &dht_.node().c_memory, &dht_.node().c_random,

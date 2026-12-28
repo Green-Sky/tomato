@@ -139,8 +139,7 @@ struct Net_Crypto {
     const Network *_Nonnull ns;
     Networking_Core *_Nonnull net;
 
-    void *_Nonnull dht;
-    const Net_Crypto_DHT_Funcs *_Nonnull dht_funcs;
+    Net_Crypto_DHT dht;
 
     TCP_Connections *_Nonnull tcp_c;
 
@@ -200,13 +199,6 @@ static bool crypt_connection_id_is_valid(const Net_Crypto *_Nonnull c, int crypt
 
 /** cookie timeout in seconds */
 #define COOKIE_TIMEOUT 15
-#define COOKIE_DATA_LENGTH (uint16_t)(CRYPTO_PUBLIC_KEY_SIZE * 2)
-#define COOKIE_CONTENTS_LENGTH (uint16_t)(sizeof(uint64_t) + COOKIE_DATA_LENGTH)
-#define COOKIE_LENGTH (uint16_t)(CRYPTO_NONCE_SIZE + COOKIE_CONTENTS_LENGTH + CRYPTO_MAC_SIZE)
-
-#define COOKIE_REQUEST_PLAIN_LENGTH (uint16_t)(COOKIE_DATA_LENGTH + sizeof(uint64_t))
-#define COOKIE_REQUEST_LENGTH (uint16_t)(1 + CRYPTO_PUBLIC_KEY_SIZE + CRYPTO_NONCE_SIZE + COOKIE_REQUEST_PLAIN_LENGTH + CRYPTO_MAC_SIZE)
-#define COOKIE_RESPONSE_LENGTH (uint16_t)(1 + CRYPTO_NONCE_SIZE + COOKIE_LENGTH + sizeof(uint64_t) + CRYPTO_MAC_SIZE)
 
 /** Maximum number of tokens in the bucket for cookie request rate limiting. */
 #define COOKIE_REQUEST_MAX_TOKENS 10
@@ -229,7 +221,7 @@ static int create_cookie_request(const Net_Crypto *_Nonnull c, uint8_t *_Nonnull
     memcpy(plain, c->self_public_key, CRYPTO_PUBLIC_KEY_SIZE);
     memzero(plain + CRYPTO_PUBLIC_KEY_SIZE, CRYPTO_PUBLIC_KEY_SIZE);
     memcpy(plain + (CRYPTO_PUBLIC_KEY_SIZE * 2), &number, sizeof(uint64_t));
-    const uint8_t *tmp_shared_key = c->dht_funcs->get_shared_key_sent(c->dht, dht_public_key);
+    const uint8_t *tmp_shared_key = c->dht.funcs->get_shared_key_sent(c->dht.obj, dht_public_key);
     if (tmp_shared_key == nullptr) {
         LOGGER_ERROR(c->log, "Failed to get shared key for cookie request");
         return -1;
@@ -238,7 +230,7 @@ static int create_cookie_request(const Net_Crypto *_Nonnull c, uint8_t *_Nonnull
     uint8_t nonce[CRYPTO_NONCE_SIZE];
     random_nonce(c->rng, nonce);
     packet[0] = NET_PACKET_COOKIE_REQUEST;
-    memcpy(packet + 1, c->dht_funcs->get_self_public_key(c->dht), CRYPTO_PUBLIC_KEY_SIZE);
+    memcpy(packet + 1, c->dht.funcs->get_self_public_key(c->dht.obj), CRYPTO_PUBLIC_KEY_SIZE);
     memcpy(packet + 1 + CRYPTO_PUBLIC_KEY_SIZE, nonce, CRYPTO_NONCE_SIZE);
     const int len = encrypt_data_symmetric(c->mem, shared_key, nonce, plain, sizeof(plain),
                                            packet + 1 + CRYPTO_PUBLIC_KEY_SIZE + CRYPTO_NONCE_SIZE);
@@ -345,7 +337,7 @@ static int handle_cookie_request(const Net_Crypto *_Nonnull c, uint8_t *_Nonnull
     }
 
     memcpy(dht_public_key, packet + 1, CRYPTO_PUBLIC_KEY_SIZE);
-    const uint8_t *tmp_shared_key = c->dht_funcs->get_shared_key_sent(c->dht, dht_public_key);
+    const uint8_t *tmp_shared_key = c->dht.funcs->get_shared_key_sent(c->dht.obj, dht_public_key);
     if (tmp_shared_key == nullptr) {
         LOGGER_ERROR(c->log, "Failed to get shared key for cookie response");
         return -1;
@@ -357,6 +349,11 @@ static int handle_cookie_request(const Net_Crypto *_Nonnull c, uint8_t *_Nonnull
 
 
     if (len != COOKIE_REQUEST_PLAIN_LENGTH) {
+        return -1;
+    }
+
+    // Drop our own cookie request, sent back to us.
+    if (pk_equal(request_plain, c->self_public_key)) {
         return -1;
     }
 
@@ -436,7 +433,7 @@ static int tcp_handle_cookie_request(const Net_Crypto *_Nonnull c, int connectio
 }
 
 /** Handle the cookie request packet (for TCP oob packets) */
-static int tcp_oob_handle_cookie_request(const Net_Crypto *_Nonnull c, unsigned int tcp_connections_number, const uint8_t *_Nonnull dht_public_key, const uint8_t *_Nonnull packet,
+static int tcp_oob_handle_cookie_request(const Net_Crypto *_Nonnull c, TCP_Connections_Number tcp_connections_number, const uint8_t *_Nonnull dht_public_key, const uint8_t *_Nonnull packet,
         uint16_t length)
 {
     uint8_t request_plain[COOKIE_REQUEST_PLAIN_LENGTH];
@@ -614,8 +611,9 @@ static int add_ip_port_connection(Net_Crypto *_Nonnull c, int crypt_connection_i
         return -1;
     }
 
-    if (net_family_is_ipv4(ip_port->ip.family)) {
-        if (!ipport_equal(ip_port, &conn->ip_portv4) && !ip_is_lan(&conn->ip_portv4.ip)) {
+    if (ip_port->ip.type == IP_TYPE_V4) {
+        if (!ipport_equal(ip_port, &conn->ip_portv4)
+                && (!ip_is_lan(&conn->ip_portv4.ip) || ip_is_lan(&ip_port->ip))) {
             if (!bs_list_add(&c->ip_port_list, (const uint8_t *)ip_port, crypt_connection_id)) {
                 return -1;
             }
@@ -624,7 +622,7 @@ static int add_ip_port_connection(Net_Crypto *_Nonnull c, int crypt_connection_i
             conn->ip_portv4 = *ip_port;
             return 0;
         }
-    } else if (net_family_is_ipv6(ip_port->ip.family)) {
+    } else if (ip_port->ip.type == IP_TYPE_V6) {
         if (!ipport_equal(ip_port, &conn->ip_portv6)) {
             if (!bs_list_add(&c->ip_port_list, (const uint8_t *)ip_port, crypt_connection_id)) {
                 return -1;
@@ -639,14 +637,9 @@ static int add_ip_port_connection(Net_Crypto *_Nonnull c, int crypt_connection_i
     return -1;
 }
 
-/** @brief Return the IP_Port that should be used to send packets to the other peer.
- *
- * @retval IP_Port with family 0 on failure.
- * @return IP_Port on success.
- */
-static IP_Port return_ip_port_connection(const Net_Crypto *_Nonnull c, int crypt_connection_id)
+IP_Port crypto_connection_ip_port(const Net_Crypto *c, int crypt_connection_id)
 {
-    const IP_Port empty = {{{0}}};
+    const IP_Port empty = {{IP_TYPE_UNSPEC}};
 
     const Crypto_Connection *conn = get_crypto_connection(c, crypt_connection_id);
 
@@ -673,11 +666,11 @@ static IP_Port return_ip_port_connection(const Net_Crypto *_Nonnull c, int crypt
         return conn->ip_portv4;
     }
 
-    if (v6 && net_family_is_ipv6(conn->ip_portv6.ip.family)) {
+    if (v6 && conn->ip_portv6.ip.type == IP_TYPE_V6) {
         return conn->ip_portv6;
     }
 
-    if (v4 && net_family_is_ipv4(conn->ip_portv4.ip.family)) {
+    if (v4 && conn->ip_portv4.ip.type == IP_TYPE_V4) {
         return conn->ip_portv4;
     }
 
@@ -685,11 +678,11 @@ static IP_Port return_ip_port_connection(const Net_Crypto *_Nonnull c, int crypt
         return conn->ip_portv4;
     }
 
-    if (net_family_is_ipv6(conn->ip_portv6.ip.family)) {
+    if (conn->ip_portv6.ip.type == IP_TYPE_V6) {
         return conn->ip_portv6;
     }
 
-    if (net_family_is_ipv4(conn->ip_portv4.ip.family)) {
+    if (conn->ip_portv4.ip.type == IP_TYPE_V4) {
         return conn->ip_portv4;
     }
 
@@ -712,10 +705,10 @@ static int send_packet_to(const Net_Crypto *_Nonnull c, int crypt_connection_id,
 
     bool direct_send_attempt = false;
 
-    const IP_Port ip_port = return_ip_port_connection(c, crypt_connection_id);
+    const IP_Port ip_port = crypto_connection_ip_port(c, crypt_connection_id);
 
     // TODO(irungentoo): on bad networks, direct connections might not last indefinitely.
-    if (!net_family_is_unspec(ip_port.ip.family)) {
+    if (ip_port.ip.type != IP_TYPE_UNSPEC) {
         bool direct_connected = false;
 
         // FIXME(sudden6): handle return value
@@ -1452,6 +1445,13 @@ static int create_send_handshake(const Net_Crypto *_Nonnull c, int crypt_connect
         return -1;
     }
 
+    // Peers never send us our own cookies.
+    uint8_t cookie_plain[COOKIE_DATA_LENGTH];
+
+    if (open_cookie(c->mem, c->mono_time, cookie_plain, cookie, c->secret_symmetric_key) == 0) {
+        return -1;
+    }
+
     uint8_t handshake_packet[HANDSHAKE_PACKET_LENGTH];
 
     if (create_crypto_handshake(c, handshake_packet, cookie, conn->sent_nonce, conn->sessionpublic_key,
@@ -1698,7 +1698,9 @@ static int handle_packet_crypto_hs(const Net_Crypto *_Nonnull c, int crypt_conne
     }
 
     if (pk_equal(dht_public_key, conn->dht_public_key)) {
-        encrypt_precompute(conn->peersessionpublic_key, conn->sessionsecret_key, conn->shared_key);
+        if (encrypt_precompute(conn->peersessionpublic_key, conn->sessionsecret_key, conn->shared_key) != 0) {
+            return -1;
+        }
 
         if (conn->status == CRYPTO_CONN_COOKIE_REQUESTING) {
             if (create_send_handshake(c, crypt_connection_id, cookie, dht_public_key) != 0) {
@@ -1888,7 +1890,7 @@ static int getcryptconnection_id(const Net_Crypto *_Nonnull c, const uint8_t *_N
  * @retval 0 if source was a direct UDP connection.
  * @return positive number on success.
  */
-static int crypto_connection_add_source(Net_Crypto *_Nonnull c, int crypt_connection_id, const IP_Port *_Nonnull source)
+static int crypto_connection_add_source(Net_Crypto *_Nonnull c, int crypt_connection_id, const Destination *_Nonnull source)
 {
     Crypto_Connection *conn = get_crypto_connection(c, crypt_connection_id);
 
@@ -1896,12 +1898,18 @@ static int crypto_connection_add_source(Net_Crypto *_Nonnull c, int crypt_connec
         return -1;
     }
 
-    if (net_family_is_ipv4(source->ip.family) || net_family_is_ipv6(source->ip.family)) {
-        if (add_ip_port_connection(c, crypt_connection_id, source) != 0) {
+    if (source->type == DESTINATION_TYPE_UDP) {
+        const IP_Port *ip_port = &source->value.udp;
+
+        if (ip_port->ip.type != IP_TYPE_V4 && ip_port->ip.type != IP_TYPE_V6) {
             return -1;
         }
 
-        if (net_family_is_ipv4(source->ip.family)) {
+        if (add_ip_port_connection(c, crypt_connection_id, ip_port) != 0) {
+            return -1;
+        }
+
+        if (ip_port->ip.type == IP_TYPE_V4) {
             conn->direct_lastrecv_timev4 = mono_time_get(c->mono_time);
         } else {
             conn->direct_lastrecv_timev6 = mono_time_get(c->mono_time);
@@ -1910,10 +1918,8 @@ static int crypto_connection_add_source(Net_Crypto *_Nonnull c, int crypt_connec
         return 0;
     }
 
-    unsigned int tcp_connections_number;
-
-    if (ip_port_to_tcp_connections_number(source, &tcp_connections_number)) {
-        if (add_tcp_number_relay_connection(c->tcp_c, conn->connection_number_tcp, tcp_connections_number) == 0) {
+    if (source->type == DESTINATION_TYPE_TCP_SERVER) {
+        if (add_tcp_number_relay_connection(c->tcp_c, conn->connection_number_tcp, source->value.tcp_server) == 0) {
             return 1;
         }
     }
@@ -1939,7 +1945,7 @@ void new_connection_handler(Net_Crypto *c, new_connection_cb *new_connection_cal
  * @retval -1 on failure.
  * @retval 0 on success.
  */
-static int handle_new_connection_handshake(Net_Crypto *_Nonnull c, const IP_Port *_Nonnull source, const uint8_t *_Nonnull data, uint16_t length,
+static int handle_new_connection_handshake(Net_Crypto *_Nonnull c, const Destination *_Nonnull source, const uint8_t *_Nonnull data, uint16_t length,
         void *_Nullable userdata)
 {
     uint8_t *cookie = (uint8_t *)mem_balloc(c->mem, COOKIE_LENGTH);
@@ -1947,7 +1953,7 @@ static int handle_new_connection_handshake(Net_Crypto *_Nonnull c, const IP_Port
         return -1;
     }
 
-    New_Connection n_c = {{{{0}}}};
+    New_Connection n_c = {{DESTINATION_TYPE_UDP}};
     n_c.cookie = cookie;
     n_c.source = *source;
     n_c.cookie_length = COOKIE_LENGTH;
@@ -1977,7 +1983,10 @@ static int handle_new_connection_handshake(Net_Crypto *_Nonnull c, const IP_Port
 
             memcpy(conn->recv_nonce, n_c.recv_nonce, CRYPTO_NONCE_SIZE);
             memcpy(conn->peersessionpublic_key, n_c.peersessionpublic_key, CRYPTO_PUBLIC_KEY_SIZE);
-            encrypt_precompute(conn->peersessionpublic_key, conn->sessionsecret_key, conn->shared_key);
+            if (encrypt_precompute(conn->peersessionpublic_key, conn->sessionsecret_key, conn->shared_key) != 0) {
+                mem_delete(c->mem, n_c.cookie);
+                return -1;
+            }
 
             crypto_connection_add_source(c, crypt_connection_id, source);
 
@@ -2035,7 +2044,11 @@ int accept_crypto_connection(Net_Crypto *c, const New_Connection *n_c)
     memcpy(conn->peersessionpublic_key, n_c->peersessionpublic_key, CRYPTO_PUBLIC_KEY_SIZE);
     random_nonce(c->rng, conn->sent_nonce);
     crypto_new_keypair(c->rng, conn->sessionpublic_key, conn->sessionsecret_key);
-    encrypt_precompute(conn->peersessionpublic_key, conn->sessionsecret_key, conn->shared_key);
+    if (encrypt_precompute(conn->peersessionpublic_key, conn->sessionsecret_key, conn->shared_key) != 0) {
+        kill_tcp_connection_to(c->tcp_c, conn->connection_number_tcp);
+        wipe_crypto_connection(c, crypt_connection_id);
+        return -1;
+    }
     conn->status = CRYPTO_CONN_NOT_CONFIRMED;
 
     if (create_send_handshake(c, crypt_connection_id, n_c->cookie, n_c->dht_public_key) != 0) {
@@ -2128,7 +2141,7 @@ int set_direct_ip_port(Net_Crypto *c, int crypt_connection_id, const IP_Port *ip
 
     const uint64_t direct_lastrecv_time = connected ? mono_time_get(c->mono_time) : 0;
 
-    if (net_family_is_ipv4(ip_port->ip.family)) {
+    if (ip_port->ip.type == IP_TYPE_V4) {
         conn->direct_lastrecv_timev4 = direct_lastrecv_time;
     } else {
         conn->direct_lastrecv_timev6 = direct_lastrecv_time;
@@ -2165,7 +2178,7 @@ static int tcp_data_callback(void *_Nonnull object, int crypt_connection_id, con
     return 0;
 }
 
-static int tcp_oob_callback(void *_Nonnull object, const uint8_t *_Nonnull public_key, unsigned int tcp_connections_number,
+static int tcp_oob_callback(void *_Nonnull object, const uint8_t *_Nonnull public_key, TCP_Connections_Number tcp_connections_number,
                             const uint8_t *_Nonnull packet, uint16_t length, void *_Nullable userdata)
 {
     Net_Crypto *c = (Net_Crypto *)object;
@@ -2178,7 +2191,7 @@ static int tcp_oob_callback(void *_Nonnull object, const uint8_t *_Nonnull publi
     }
 
     if (packet[0] == NET_PACKET_CRYPTO_HS) {
-        const IP_Port source = tcp_connections_number_to_ip_port(tcp_connections_number);
+        const Destination source = tcp_connections_number_to_destination(tcp_connections_number);
 
         if (handle_new_connection_handshake(c, &source, packet, length, userdata) != 0) {
             return -1;
@@ -2216,17 +2229,17 @@ int add_tcp_relay(Net_Crypto *c, const IP_Port *ip_port, const uint8_t *public_k
     return add_tcp_relay_global(c->tcp_c, ip_port, public_key);
 }
 
-/** @brief Return a random TCP connection number for use in send_tcp_onion_request.
+/** @brief Put a random TCP connection number for use in send_tcp_onion_request in `number`.
  *
  * TODO(irungentoo): This number is just the index of an array that the elements can
  * change without warning.
  *
- * return TCP connection number on success.
- * return -1 on failure.
+ * return true on success.
+ * return false on failure.
  */
-int get_random_tcp_con_number(const Net_Crypto *c)
+bool get_random_tcp_con_number(const Net_Crypto *c, TCP_Connections_Number *number)
 {
-    return get_random_tcp_onion_conn_number(c->tcp_c);
+    return get_random_tcp_onion_conn_number(c->tcp_c, number);
 }
 
 /** @brief Put IP_Port of a random onion TCP connection in ip_port.
@@ -2244,7 +2257,7 @@ bool get_random_tcp_conn_ip_port(const Net_Crypto *c, IP_Port *ip_port)
  * return 0 on success.
  * return -1 on failure.
  */
-int send_tcp_onion_request(Net_Crypto *c, unsigned int tcp_connections_number, const uint8_t *data, uint16_t length)
+int send_tcp_onion_request(Net_Crypto *c, TCP_Connections_Number tcp_connections_number, const uint8_t *data, uint16_t length)
 {
     return tcp_send_onion_request(c->tcp_c, tcp_connections_number, data, length);
 }
@@ -2267,7 +2280,7 @@ int send_tcp_forward_request(const Logger *logger, Net_Crypto *c, const IP_Port 
 
 /** @brief Copy a maximum of num random TCP relays we are connected to to tcp_relays.
  *
- * NOTE that the family of the copied ip ports will be set to TCP_INET or TCP_INET6.
+ * NOTE that the copied relays have `TRANSPORT_TCP` as their transport.
  *
  * return number of relays copied to tcp_relays on success.
  * return 0 on failure.
@@ -2446,7 +2459,9 @@ static int udp_handle_packet(void *_Nonnull object, const IP_Port *_Nonnull sour
             return 1;
         }
 
-        if (handle_new_connection_handshake(c, source, packet, length, userdata) != 0) {
+        const Destination dest = destination_udp(source);
+
+        if (handle_new_connection_handshake(c, &dest, packet, length, userdata) != 0) {
             return 1;
         }
 
@@ -2463,7 +2478,7 @@ static int udp_handle_packet(void *_Nonnull object, const IP_Port *_Nonnull sour
         return -1;
     }
 
-    if (net_family_is_ipv4(source->ip.family)) {
+    if (source->ip.type == IP_TYPE_V4) {
         conn->direct_lastrecv_timev4 = mono_time_get(c->mono_time);
     } else {
         conn->direct_lastrecv_timev6 = mono_time_get(c->mono_time);
@@ -2961,9 +2976,10 @@ void load_secret_key(Net_Crypto *c, const uint8_t *sk)
  * Sets all the global connection variables to their default values.
  */
 Net_Crypto *new_net_crypto(const Logger *log, const Memory *mem, const Random *rng, const Network *ns,
-                           Mono_Time *mono_time, Networking_Core *net, void *dht, const Net_Crypto_DHT_Funcs *dht_funcs, const TCP_Proxy_Info *proxy_info, Net_Profile *tcp_np)
+                           Mono_Time *mono_time, Networking_Core *net, const Net_Crypto_DHT *dht, const TCP_Proxy_Info *proxy_info, Net_Profile *tcp_np)
 {
-    if (dht == nullptr || dht_funcs == nullptr || dht_funcs->get_shared_key_sent == nullptr || dht_funcs->get_self_public_key == nullptr || dht_funcs->get_self_secret_key == nullptr) {
+    if (dht == nullptr || dht->obj == nullptr || dht->funcs == nullptr || dht->funcs->get_shared_key_sent == nullptr || dht->funcs->get_self_public_key == nullptr
+            || dht->funcs->get_self_secret_key == nullptr) {
         return nullptr;
     }
 
@@ -2980,10 +2996,9 @@ Net_Crypto *new_net_crypto(const Logger *log, const Memory *mem, const Random *r
     temp->ns = ns;
     temp->net = net;
 
-    temp->dht = dht;
-    temp->dht_funcs = dht_funcs;
+    temp->dht = *dht;
 
-    TCP_Connections *const tcp_c = new_tcp_connections(log, mem, rng, ns, mono_time, dht_funcs->get_self_secret_key(dht), proxy_info, tcp_np);
+    TCP_Connections *const tcp_c = new_tcp_connections(log, mem, rng, ns, mono_time, dht->funcs->get_self_secret_key(dht->obj), proxy_info, tcp_np);
 
     if (tcp_c == nullptr) {
         mem_delete(mem, temp);

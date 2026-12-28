@@ -98,12 +98,11 @@ static bool create_forwarding_packet(const Forwarding *_Nonnull forwarding,
         packet[1] = 0;
         memcpy(packet + 1 + 1, data, length);
     } else {
-        const uint16_t sendback_len = TIMED_AUTH_SIZE + sendback_data_len;
-
-        if (sendback_len > MAX_SENDBACK_SIZE) {
+        if (sendback_data_len > MAX_SENDBACK_SIZE - TIMED_AUTH_SIZE) {
             return false;
         }
 
+        const uint16_t sendback_len = TIMED_AUTH_SIZE + sendback_data_len;
         packet[1] = sendback_len;
         generate_timed_auth(forwarding->mono_time, SENDBACK_TIMEOUT, forwarding->hmac_key, sendback_data,
                             sendback_data_len, packet + 1 + 1);
@@ -218,7 +217,7 @@ static int handle_forward_reply(void *_Nonnull object, const IP_Port *_Nonnull s
     if (sendback_data[0] == SENDBACK_IPPORT) {
         IP_Port dest;
 
-        if (unpack_ip_port(&dest, sendback_data + 1, sendback_data_len - 1, false)
+        if (unpack_ip_port(&dest, sendback_data + 1, sendback_data_len - 1)
                 != sendback_data_len - 1) {
             return 1;
         }
@@ -228,7 +227,7 @@ static int handle_forward_reply(void *_Nonnull object, const IP_Port *_Nonnull s
 
     if (sendback_data[0] == SENDBACK_FORWARD) {
         IP_Port forwarder;
-        const int ipport_length = unpack_ip_port(&forwarder, sendback_data + 1, sendback_data_len - 1, false);
+        const int ipport_length = unpack_ip_port(&forwarder, sendback_data + 1, sendback_data_len - 1);
 
         if (ipport_length == -1) {
             return 1;

@@ -91,6 +91,27 @@ TEST(ModList, UnpackingTooManyModsFails)
     EXPECT_TRUE(mod_list_remove_entry(&mods, ModListEntry{}.data()));
 }
 
+TEST(ModList, UnpackingTooFewModsKeepsTheOldList)
+{
+    SimulatedEnvironment env{12345};
+    auto c_mem = env.fake_memory().c_memory();
+    Moderation mods{&c_mem};
+    std::uint8_t sig_pk1[32] = {1};
+    std::uint8_t sig_pk2[32] = {2};
+    EXPECT_TRUE(mod_list_add_entry(&mods, sig_pk1));
+    EXPECT_TRUE(mod_list_add_entry(&mods, sig_pk2));
+
+    std::vector<std::uint8_t> packed(mod_list_packed_size(&mods));
+    mod_list_pack(&mods, packed.data());
+
+    EXPECT_EQ(mod_list_unpack(&mods, packed.data(), packed.size(), 0), -1);
+    EXPECT_EQ(mod_list_unpack(&mods, packed.data(), packed.size(), 1), -1);
+    EXPECT_TRUE(mod_list_verify_sig_pk(&mods, sig_pk1));
+    EXPECT_TRUE(mod_list_verify_sig_pk(&mods, sig_pk2));
+
+    mod_list_cleanup(&mods);
+}
+
 TEST(ModList, UnpackingFromEmptyBufferFails)
 {
     std::vector<std::uint8_t> packed(1);
@@ -238,7 +259,7 @@ protected:
         mod.log = log;
 
         std::memcpy(mod.self_public_sig_key, get_sig_pk(&pk), SIG_PUBLIC_KEY_SIZE);
-        std::memcpy(mod.self_secret_sig_key, get_sig_sk(&sk), SIG_SECRET_KEY_SIZE);
+        mod.self_secret_sig_key = get_sig_sk(&sk);
 
         ASSERT_TRUE(mod_list_add_entry(&mod, get_sig_pk(&pk)));
 
@@ -270,23 +291,39 @@ protected:
 // TODO(JFreegman): Split this up into smaller subtests
 TEST_F(SanctionsListMod, PackUnpackSanction)
 {
-    std::vector<std::uint8_t> packed(sanctions_list_packed_size(2));
+    std::vector<std::uint8_t> packed(sanctions_list_packed_size(2) + MOD_SANCTIONS_CREDS_SIZE);
 
-    EXPECT_EQ(
-        sanctions_list_pack(packed.data(), packed.size(), sanctions, 2, nullptr), packed.size());
+    EXPECT_EQ(sanctions_list_pack(packed.data(), packed.size(), sanctions, 2, &mod.sanctions_creds),
+        packed.size());
 
     Mod_Sanction unpacked_sanctions[2] = {};
+    Mod_Sanction_Creds unpacked_creds = {};
     std::uint16_t processed_data_len = 0;
 
-    EXPECT_EQ(sanctions_list_unpack(unpacked_sanctions, &mod.sanctions_creds, 2, packed.data(),
+    EXPECT_EQ(sanctions_list_unpack(unpacked_sanctions, &unpacked_creds, 2, packed.data(),
                   packed.size(), &processed_data_len),
         2);
 
     EXPECT_EQ(processed_data_len, packed.size());
     EXPECT_TRUE(sanctions_list_check_integrity(
-        &mod, &mod.sanctions_creds, unpacked_sanctions, mod.num_sanctions));
+        &mod, &unpacked_creds, unpacked_sanctions, mod.num_sanctions));
     EXPECT_TRUE(sanctions_list_entry_exists(&mod, &unpacked_sanctions[0]));
     EXPECT_TRUE(sanctions_list_entry_exists(&mod, &unpacked_sanctions[1]));
+}
+
+TEST_F(SanctionsListMod, UnpackWithoutCredsFails)
+{
+    std::vector<std::uint8_t> packed(sanctions_list_packed_size(2));
+
+    ASSERT_EQ(
+        sanctions_list_pack(packed.data(), packed.size(), sanctions, 2, nullptr), packed.size());
+
+    Mod_Sanction unpacked_sanctions[2] = {};
+    Mod_Sanction_Creds creds = {};
+
+    EXPECT_EQ(
+        sanctions_list_unpack(unpacked_sanctions, &creds, 2, packed.data(), packed.size(), nullptr),
+        -1);
 }
 
 TEST_F(SanctionsListMod, ReplaceSanctionSignatures)

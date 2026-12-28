@@ -1,5 +1,6 @@
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("@rules_fuzzing//fuzzing:cc_defs.bzl", "cc_fuzz_test")
+load("@rules_shell//shell:sh_library.bzl", "sh_library")
 
 exports_files(
     srcs = ["toxav.h"],
@@ -80,8 +81,7 @@ cc_library(
         "//c-toxcore/toxcore:ccompat",
         "//c-toxcore/toxcore:logger",
         "//c-toxcore/toxcore:mono_time",
-        "//c-toxcore/toxcore:net_crypto",
-        "//c-toxcore/toxcore:network",
+        "//c-toxcore/toxcore:net",
         "//c-toxcore/toxcore:util",
         "@libsodium",
     ],
@@ -127,7 +127,7 @@ cc_library(
         "//c-toxcore/toxcore:ccompat",
         "//c-toxcore/toxcore:logger",
         "//c-toxcore/toxcore:mono_time",
-        "//c-toxcore/toxcore:network",
+        "//c-toxcore/toxcore:net",
         "//c-toxcore/toxcore:util",
     ],
 )
@@ -159,7 +159,7 @@ cc_library(
         "//c-toxcore/toxcore:ccompat",
         "//c-toxcore/toxcore:logger",
         "//c-toxcore/toxcore:mono_time",
-        "//c-toxcore/toxcore:network",
+        "//c-toxcore/toxcore:net",
         "//c-toxcore/toxcore:util",
         "@opus",
     ],
@@ -301,6 +301,20 @@ cc_test(
         "//c-toxcore/toxcore:attributes",
         "//c-toxcore/toxcore:logger",
         "//c-toxcore/toxcore:os_memory",
+        "@com_google_googletest//:gtest",
+        "@com_google_googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "toxav_test",
+    size = "small",
+    srcs = ["toxav_test.cc"],
+    deps = [
+        ":toxav",
+        "//c-toxcore/testing/support",
+        "//c-toxcore/toxcore:tox",
+        "//c-toxcore/toxcore:tox_options",
         "@com_google_googletest//:gtest",
         "@com_google_googletest//:gtest_main",
     ],

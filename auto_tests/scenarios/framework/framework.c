@@ -24,6 +24,7 @@ typedef struct {
     uint8_t dht_id[TOX_PUBLIC_KEY_SIZE];
     uint8_t address[TOX_ADDRESS_SIZE];
     uint16_t udp_port;
+    uint32_t barrier_index;
 } ToxNodeMirror;
 
 struct ToxNode {
@@ -66,6 +67,7 @@ struct ToxScenario {
 
     pthread_mutex_t mutex;
     pthread_mutex_t clock_mutex;
+    pthread_mutex_t loss_mutex;
     pthread_cond_t cond_runner;
     pthread_cond_t cond_nodes;
 
@@ -96,11 +98,13 @@ static uint64_t get_scenario_clock(void *user_data)
 static int lossy_sendto(void *obj, Socket sock, const uint8_t *buf, size_t len, const IP_Port *addr)
 {
     const ToxNode *node = (const ToxNode *)obj;
-    const ToxScenario *s = node->scenario;
+    ToxScenario *s = node->scenario;
     const uint16_t port = net_ntohs(addr->port);
 
     for (uint32_t i = 0; i < s->num_nodes; ++i) {
+        pthread_mutex_lock(&s->loss_mutex);
         const uint8_t loss = s->link_loss[node->index][i];
+        pthread_mutex_unlock(&s->loss_mutex);
 
         if (loss > 0 && s->nodes[i]->port == port && random_range_u32(s->rng, 100) < loss) {
             return (int)len;
@@ -190,6 +194,7 @@ ToxScenario *tox_scenario_new(int argc, char *const argv[], uint64_t timeout_ms)
 
     pthread_mutex_init(&s->mutex, nullptr);
     pthread_mutex_init(&s->clock_mutex, nullptr);
+    pthread_mutex_init(&s->loss_mutex, nullptr);
     pthread_cond_init(&s->cond_runner, nullptr);
     pthread_cond_init(&s->cond_nodes, nullptr);
 
@@ -225,6 +230,7 @@ void tox_scenario_free(ToxScenario *s)
     }
     pthread_mutex_destroy(&s->mutex);
     pthread_mutex_destroy(&s->clock_mutex);
+    pthread_mutex_destroy(&s->loss_mutex);
     pthread_cond_destroy(&s->cond_runner);
     pthread_cond_destroy(&s->cond_nodes);
     free(s);
@@ -404,6 +410,7 @@ void tox_scenario_yield(ToxNode *self)
     pthread_mutex_lock(&s->mutex);
 
     self->mirror.finished = self->finished;
+    self->mirror.barrier_index = self->barrier_index;
     self->last_tick = s->tick_count;
     s->num_ready++;
 
@@ -436,14 +443,14 @@ void tox_scenario_barrier_wait(ToxNode *self)
     pthread_mutex_unlock(&s->mutex);
 
     while (tox_scenario_is_running(self)) {
-        // Even if all nodes have reached the barrier, we MUST yield at least once
-        // to ensure the runner has a chance to synchronize the snapshots for this barrier.
+        // The barrier index is in the snapshots, so once we see that a node reached the
+        // barrier, we also see the state it had there.
         tox_scenario_yield(self);
 
         pthread_mutex_lock(&s->mutex);
         uint32_t reached = 0;
         for (uint32_t i = 0; i < s->num_nodes; ++i) {
-            if (s->nodes[i]->barrier_index >= my_barrier_index || s->nodes[i]->finished) {
+            if (s->nodes[i]->mirror_public.barrier_index >= my_barrier_index || s->nodes[i]->mirror_public.finished) {
                 reached++;
             }
         }
@@ -638,16 +645,42 @@ ToxNode *tox_scenario_add_node_ex(ToxScenario *s, const char *alias, tox_node_sc
 
 void tox_scenario_set_link_loss(ToxNode *a, ToxNode *b, uint8_t percent)
 {
-    ToxScenario *s = a->scenario;
-    ck_assert(!s->run_started);
+    ck_assert(!a->scenario->run_started);
+    tox_scenario_set_send_loss(a, b, percent);
+    tox_scenario_set_send_loss(b, a, percent);
+}
+
+void tox_scenario_set_send_loss(ToxNode *from, ToxNode *to, uint8_t percent)
+{
+    ToxScenario *s = from->scenario;
     ck_assert(percent <= 100);
-    s->link_loss[a->index][b->index] = percent;
-    s->link_loss[b->index][a->index] = percent;
+    pthread_mutex_lock(&s->loss_mutex);
+    s->link_loss[from->index][to->index] = percent;
+    pthread_mutex_unlock(&s->loss_mutex);
 }
 
 ToxNode *tox_scenario_add_node(ToxScenario *s, const char *alias, tox_node_script_cb *script, void *ctx, size_t ctx_size)
 {
     return tox_scenario_add_node_ex(s, alias, script, ctx, ctx_size, nullptr);
+}
+
+ToxNode *tox_scenario_add_node_f(ToxScenario *s, tox_node_script_cb *script, void *ctx, size_t ctx_size, const char *alias_format, ...)
+{
+    va_list args;
+    va_start(args, alias_format);
+    const int length = vsnprintf(nullptr, 0, alias_format, args);
+    va_end(args);
+    ck_assert(length >= 0);
+
+    char *alias = (char *)malloc((size_t)length + 1);
+    ck_assert(alias != nullptr);
+    va_start(args, alias_format);
+    vsnprintf(alias, (size_t)length + 1, alias_format, args);
+    va_end(args);
+
+    ToxNode *node = tox_scenario_add_node(s, alias, script, ctx, ctx_size);
+    free(alias);
+    return node;
 }
 
 ToxNode *tox_scenario_get_node(ToxScenario *s, uint32_t index)
@@ -791,13 +824,15 @@ void tox_node_friend_add(ToxNode *a, ToxNode *b)
     }
 }
 
-void tox_node_reload(ToxNode *node)
+static void reload(ToxNode *node, bool moved)
 {
     ck_assert(node != nullptr);
     ToxScenario *s = node->scenario;
+    pthread_mutex_lock(&s->loss_mutex);
     for (uint32_t i = 0; i < s->num_nodes; ++i) {
         ck_assert_msg(s->link_loss[node->index][i] == 0, "a node with lossy links can't be reloaded");
     }
+    pthread_mutex_unlock(&s->loss_mutex);
     pthread_mutex_lock(&s->mutex);
 
     // 1. Save data
@@ -826,6 +861,12 @@ void tox_node_reload(ToxNode *node)
     tox_options_set_savedata_type(opts, TOX_SAVEDATA_TYPE_TOX_SAVE);
     tox_options_set_savedata_data(opts, data, size);
 
+    if (moved) {
+        ck_assert(node->port < UINT16_MAX);
+        tox_options_set_start_port(opts, node->port + 1);
+        tox_options_set_end_port(opts, UINT16_MAX);
+    }
+
     Tox_Err_New err;
     Tox *new_tox = create_tox_with_port_retry(opts, node, &err);
     tox_options_free(opts);
@@ -843,6 +884,9 @@ void tox_node_reload(ToxNode *node)
     pthread_mutex_lock(&s->mutex);
     node->tox = new_tox;
     node->dispatch = new_dispatch;
+    Tox_Err_Get_Port port_err;
+    node->port = tox_self_get_udp_port(new_tox, &port_err);
+    node->mirror.udp_port = node->port;
     pthread_mutex_unlock(&s->mutex);
 
     // Re-bootstrap from siblings
@@ -851,4 +895,14 @@ void tox_node_reload(ToxNode *node)
             tox_node_bootstrap(node, s->nodes[i]);
         }
     }
+}
+
+void tox_node_reload(ToxNode *node)
+{
+    reload(node, false);
+}
+
+void tox_node_reload_moved(ToxNode *node)
+{
+    reload(node, true);
 }

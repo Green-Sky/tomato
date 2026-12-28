@@ -348,6 +348,8 @@ set(toxcore_SOURCES
   toxcore/os_network.h
   toxcore/os_random.c
   toxcore/os_random.h
+  toxcore/os_secure_memory.c
+  toxcore/os_secure_memory.h
   toxcore/ping_array.c
   toxcore/ping_array.h
   toxcore/ping.c
@@ -378,6 +380,7 @@ set(toxcore_SOURCES
   toxcore/tox_dispatch.h
   toxcore/tox_event.c
   toxcore/tox_event.h
+  toxcore/tox_event_struct.h
   toxcore/tox_events.c
   toxcore/tox_events.h
   toxcore/tox_log_level.c
@@ -411,6 +414,7 @@ if(EXPERIMENTAL_API)
   set(toxcore_API_HEADERS ${toxcore_API_HEADERS}
     ${toxcore_SOURCE_DIR}/toxcore/tox_attributes.h^tox
     ${toxcore_SOURCE_DIR}/toxcore/tox_dispatch.h^tox
+    ${toxcore_SOURCE_DIR}/toxcore/tox_event.h^tox
     ${toxcore_SOURCE_DIR}/toxcore/tox_events.h^tox
     ${toxcore_SOURCE_DIR}/toxcore/tox_private.h^tox)
 endif()
@@ -624,6 +628,7 @@ if(UNITTEST AND TARGET GTest::gtest AND TARGET GTest::gmock)
     unit_test(toxav msi)
     unit_test(toxav ring_buffer)
     unit_test(toxav rtp)
+    unit_test(toxav toxav)
     unit_test(toxav video)
     target_link_libraries(unit_video_test PRIVATE av_test_support)
   endif()
@@ -643,6 +648,7 @@ if(UNITTEST AND TARGET GTest::gtest AND TARGET GTest::gmock)
   unit_test(toxcore group_moderation)
   unit_test(toxcore list)
   unit_test(toxcore mem)
+  unit_test(toxcore os_secure_memory)
   unit_test(toxcore mono_time)
   unit_test(toxcore net_crypto)
   unit_test(toxcore network)
@@ -654,6 +660,7 @@ if(UNITTEST AND TARGET GTest::gtest AND TARGET GTest::gmock)
   unit_test(toxcore tox)
   unit_test(toxcore tox_events)
   unit_test(toxcore util)
+  unit_test(toxencryptsave toxencryptsave)
 endif()
 
 ################################################################################

@@ -49,6 +49,11 @@ ToxNode *tox_scenario_add_node(ToxScenario *s, const char *alias, tox_node_scrip
 ToxNode *tox_scenario_add_node_ex(ToxScenario *s, const char *alias, tox_node_script_cb *script, void *ctx, size_t ctx_size, const Tox_Options *options);
 
 /**
+ * Like add_node, with the alias made from a printf format, e.g. "Peer%u".
+ */
+ToxNode *tox_scenario_add_node_f(ToxScenario *s, tox_node_script_cb *script, void *ctx, size_t ctx_size, const char *alias_format, ...) GNU_PRINTF(5, 6);
+
+/**
  * Returns a node by its index in the scenario.
  */
 ToxNode *tox_scenario_get_node(ToxScenario *s, uint32_t index);
@@ -197,9 +202,21 @@ void tox_node_friend_add(ToxNode *a, ToxNode *b);
 void tox_scenario_set_link_loss(ToxNode *a, ToxNode *b, uint8_t percent);
 
 /**
+ * Drops `percent`% of the UDP packets `from` sends to `to`. Unlike
+ * tox_scenario_set_link_loss, it can be called while the scenario runs.
+ */
+void tox_scenario_set_send_loss(ToxNode *from, ToxNode *to, uint8_t percent);
+
+/**
  * Reloads a node from its own savedata.
  * This simulates a client restart.
  */
 void tox_node_reload(ToxNode *node);
+
+/**
+ * Like tox_node_reload, but the node uses a different UDP port after the
+ * reload, so peers only know its old address.
+ */
+void tox_node_reload_moved(ToxNode *node);
 
 #endif // TOX_TEST_FRAMEWORK_H

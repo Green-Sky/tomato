@@ -20,11 +20,11 @@ static inline IP get_loopback(void)
 {
     IP ip;
 #if USE_IPV6
-    ip.family = net_family_ipv6();
-    ip.ip.v6 = get_ip6_loopback();
+    ip.type = IP_TYPE_V6;
+    ip.value.v6 = get_ip6_loopback();
 #else
-    ip.family = net_family_ipv4();
-    ip.ip.v4 = get_ip4_loopback();
+    ip.type = IP_TYPE_V4;
+    ip.value.v4 = get_ip4_loopback();
 #endif
     return ip;
 }
@@ -209,7 +209,8 @@ static void send_onion_packet(const Networking_Core *net, const Memory *mem, con
     uint8_t packet[ONION_MAX_PACKET_SIZE];
     const int len = create_onion_packet(mem, rng, packet, sizeof(packet), path, dest, data, length);
     ck_assert_msg(len != -1, "failed to create onion packet");
-    ck_assert_msg(sendpacket(net, &path->ip_port1, packet, len) == len, "failed to send onion packet");
+    ck_assert(path->dest1.type == DESTINATION_TYPE_UDP);
+    ck_assert_msg(sendpacket(net, &path->dest1.value.udp, packet, len) == len, "failed to send onion packet");
 }
 
 /** Initialize networking.
@@ -240,9 +241,9 @@ static void test_basic(void)
 
     IP ip = get_loopback();
     Networking_Core *net1 = new_networking(log1, mem, ns, &ip, 36567);
-    Onion *onion1 = new_onion(log1, mem, mono_time1, rng, new_dht(log1, mem, rng, ns, mono_time1, net1, true, false), net1);
+    Onion *onion1 = new_onion(log1, mem, mem, mono_time1, rng, new_dht(log1, mem, mem, rng, ns, mono_time1, net1, true, false), net1);
     Networking_Core *net2 = new_networking(log2, mem, ns, &ip, 36568);
-    Onion *onion2 = new_onion(log2, mem, mono_time2, rng, new_dht(log2, mem, rng, ns, mono_time2, net2, true, false), net2);
+    Onion *onion2 = new_onion(log2, mem, mem, mono_time2, rng, new_dht(log2, mem, mem, rng, ns, mono_time2, net2, true, false), net2);
     ck_assert_msg((onion1 != nullptr) && (onion2 != nullptr), "Onion failed initializing.");
     networking_registerhandler(onion2->net, NET_PACKET_ANNOUNCE_REQUEST, &handle_test_1, onion2);
 
@@ -250,11 +251,13 @@ static void test_basic(void)
     Node_format n1;
     memcpy(n1.public_key, dht_get_self_public_key(onion1->dht), CRYPTO_PUBLIC_KEY_SIZE);
     n1.ip_port = on1;
+    n1.transport = TRANSPORT_UDP;
 
     IP_Port on2 = {ip, net_port(onion2->net)};
     Node_format n2;
     memcpy(n2.public_key, dht_get_self_public_key(onion2->dht), CRYPTO_PUBLIC_KEY_SIZE);
     n2.ip_port = on2;
+    n2.transport = TRANSPORT_UDP;
 
     const char req_message[] = "Install Gentoo";
     uint8_t req_packet[1 + sizeof(req_message)];
@@ -285,8 +288,8 @@ static void test_basic(void)
         do_onion(mono_time2, onion2);
     } while (handled_test_2 == 0);
 
-    Onion_Announce *onion1_a = new_onion_announce(log1, mem, rng, mono_time1, onion1->dht, onion1->net);
-    Onion_Announce *onion2_a = new_onion_announce(log2, mem, rng, mono_time2, onion2->dht, onion2->net);
+    Onion_Announce *onion1_a = new_onion_announce(log1, mem, mem, rng, mono_time1, onion1->dht, onion1->net);
+    Onion_Announce *onion2_a = new_onion_announce(log2, mem, mem, rng, mono_time2, onion2->dht, onion2->net);
     networking_registerhandler(onion1->net, NET_PACKET_ANNOUNCE_RESPONSE, &handle_test_3, onion1);
     networking_registerhandler(onion1->net, NET_PACKET_ANNOUNCE_RESPONSE_OLD, &handle_test_3_old, onion1);
     ck_assert_msg((onion1_a != nullptr) && (onion2_a != nullptr), "Onion_Announce failed initializing.");
@@ -339,7 +342,7 @@ static void test_basic(void)
     Mono_Time *mono_time3 = mono_time_new(mem, nullptr, nullptr);
 
     Networking_Core *net3 = new_networking(log3, mem, ns, &ip, 36569);
-    Onion *onion3 = new_onion(log3, mem, mono_time3, rng, new_dht(log3, mem, rng, ns, mono_time3, net3, true, false), net3);
+    Onion *onion3 = new_onion(log3, mem, mem, mono_time3, rng, new_dht(log3, mem, mem, rng, ns, mono_time3, net3, true, false), net3);
     ck_assert_msg((onion3 != nullptr), "Onion failed initializing.");
 
     random_nonce(rng, nonce);
@@ -411,7 +414,7 @@ typedef struct {
 static Onions *new_onions(const Memory *mem, const Random *rng, uint16_t port, uint32_t *index)
 {
     IP ip = get_loopback();
-    ip.ip.v6.uint8[15] = 1;
+    ip.value.v6.uint8[15] = 1;
     const Network *ns = os_network();
     Onions *on = (Onions *)malloc(sizeof(Onions));
 
@@ -445,7 +448,7 @@ static Onions *new_onions(const Memory *mem, const Random *rng, uint16_t port, u
         return nullptr;
     }
 
-    DHT *dht = new_dht(on->log, mem, rng, ns, on->mono_time, net, true, false);
+    DHT *dht = new_dht(on->log, mem, mem, rng, ns, on->mono_time, net, true, false);
 
     if (!dht) {
         kill_networking(net);
@@ -455,7 +458,7 @@ static Onions *new_onions(const Memory *mem, const Random *rng, uint16_t port, u
         return nullptr;
     }
 
-    on->onion = new_onion(on->log, mem, on->mono_time, rng, dht, net);
+    on->onion = new_onion(on->log, mem, mem, on->mono_time, rng, dht, net);
 
     if (!on->onion) {
         kill_dht(dht);
@@ -466,7 +469,7 @@ static Onions *new_onions(const Memory *mem, const Random *rng, uint16_t port, u
         return nullptr;
     }
 
-    on->onion_a = new_onion_announce(on->log, mem, rng, on->mono_time, dht, net);
+    on->onion_a = new_onion_announce(on->log, mem, mem, rng, on->mono_time, dht, net);
 
     if (!on->onion_a) {
         kill_onion(on->onion);
@@ -491,8 +494,9 @@ static Onions *new_onions(const Memory *mem, const Random *rng, uint16_t port, u
         return nullptr;
     }
 
-    TCP_Proxy_Info inf = {{{{0}}}};
-    on->nc = new_net_crypto(on->log, mem, rng, ns, on->mono_time, net, dht, &auto_test_dht_funcs, &inf, on->tcp_np);
+    TCP_Proxy_Info inf = {{{IP_TYPE_UNSPEC}}};
+    const Net_Crypto_DHT nc_dht = {&auto_test_dht_funcs, dht};
+    on->nc = new_net_crypto(on->log, mem, rng, ns, on->mono_time, net, &nc_dht, &inf, on->tcp_np);
     on->onion_c = new_onion_client(on->log, mem, rng, on->mono_time, on->nc, dht, net);
 
     if (!on->onion_c) {
