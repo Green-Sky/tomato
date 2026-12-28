@@ -51,6 +51,8 @@ target_sources(tomato PUBLIC
 	./image_loader_webp.cpp
 	./image_loader_qoi.hpp
 	./image_loader_qoi.cpp
+	./image_loader_jpeg.hpp
+	./image_loader_jpeg.cpp
 	./image_scaler.hpp
 	./image_scaler.cpp
 
@@ -223,6 +225,7 @@ target_link_libraries(tomato PUBLIC
 	WebP::libwebpmux # the f why (needed for anim encode)
 	qoi
 	qoirdo
+	JPEG::JPEG
 )
 
 set_target_properties(tomato PROPERTIES POSITION_INDEPENDENT_CODE ON)
