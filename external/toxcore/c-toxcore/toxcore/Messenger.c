@@ -605,7 +605,8 @@ int m_send_message_generic(Messenger *m, int32_t friendnumber, uint8_t type, con
         return -4;
     }
 
-    const uint32_t msg_id = ++m->friendlist[friendnumber].message_id;
+    ++m->friendlist[friendnumber].message_id;
+    const uint32_t msg_id = m->friendlist[friendnumber].message_id;
 
     add_receipt(m, friendnumber, packet_num, msg_id);
 
@@ -1212,7 +1213,7 @@ int32_t file_by_id(const Messenger *m, uint32_t friendnumber, const uint8_t *fil
  * @retval 0 on failure
  */
 static bool file_sendrequest(const Messenger *_Nonnull m, int32_t friendnumber, uint8_t filenumber, uint32_t file_type, uint64_t filesize, const uint8_t *_Nonnull file_id,
-                             const uint8_t *_Nonnull filename, uint16_t filename_length)
+                             const uint8_t *_Nullable filename, uint16_t filename_length)
 {
     if (!m_friend_exists(m, friendnumber)) {
         return false;
@@ -2296,7 +2297,7 @@ static int m_handle_packet_invite_groupchat(Messenger *_Nonnull m, const int fri
     const uint32_t join_data_len = data_length - 2;
 
     if (m->group_invite != nullptr && data[1] == GROUP_INVITE && data_length != 2 + GC_JOIN_DATA_LENGTH) {
-        if (group_not_added(m->group_handler, join_data, join_data_len)) {
+        if (gc_needs_invite(m->group_handler, join_data)) {
             m->group_invite(m, friendcon_id, join_data, GC_JOIN_DATA_LENGTH,
                             join_data + GC_JOIN_DATA_LENGTH, join_data_len - GC_JOIN_DATA_LENGTH, userdata);
         }
@@ -2551,8 +2552,8 @@ void do_messenger(Messenger *m, void *userdata)
             /* Add self tcp server. */
             IP_Port local_ip_port;
             local_ip_port.port = net_htons(m->options.tcp_server_port);
-            local_ip_port.ip.family = net_family_ipv4();
-            local_ip_port.ip.ip.v4 = get_ip4_loopback();
+            local_ip_port.ip.type = IP_TYPE_V4;
+            local_ip_port.ip.value.v4 = get_ip4_loopback();
             add_tcp_relay(m->net_crypto, &local_ip_port, tcp_server_public_key(m->tcp_server));
         }
     }
@@ -3214,7 +3215,7 @@ static State_Load_Status load_status(Messenger *_Nonnull m, const uint8_t *_Nonn
 // TCP Relay state plugin
 static uint32_t tcp_relay_size(const Messenger *_Nonnull m)
 {
-    return NUM_SAVED_TCP_RELAYS * packed_node_size(net_family_tcp_ipv6());
+    return NUM_SAVED_TCP_RELAYS * packed_node_size(IP_TYPE_V6);
 }
 
 static uint8_t *_Nonnull save_tcp_relays(const Messenger *_Nonnull m, uint8_t *_Nonnull data)
@@ -3230,7 +3231,7 @@ static uint8_t *_Nonnull save_tcp_relays(const Messenger *_Nonnull m, uint8_t *_
     uint32_t num = m->num_loaded_relays;
     num += copy_connected_tcp_relays(m->net_crypto, relays + num, NUM_SAVED_TCP_RELAYS - num);
 
-    const int l = pack_nodes(m->log, data, NUM_SAVED_TCP_RELAYS * packed_node_size(net_family_tcp_ipv6()), relays, num);
+    const int l = pack_nodes(m->log, data, NUM_SAVED_TCP_RELAYS * packed_node_size(IP_TYPE_V6), relays, num);
 
     if (l > 0) {
         const uint32_t len = l;
@@ -3261,7 +3262,7 @@ static State_Load_Status load_tcp_relays(Messenger *_Nonnull m, const uint8_t *_
 // path node state plugin
 static uint32_t path_node_size(const Messenger *_Nonnull m)
 {
-    return NUM_SAVED_PATH_NODES * packed_node_size(net_family_tcp_ipv6());
+    return NUM_SAVED_PATH_NODES * packed_node_size(IP_TYPE_V6);
 }
 
 static uint8_t *_Nonnull save_path_nodes(const Messenger *_Nonnull m, uint8_t *_Nonnull data)
@@ -3270,7 +3271,7 @@ static uint8_t *_Nonnull save_path_nodes(const Messenger *_Nonnull m, uint8_t *_
     uint8_t *temp_data = data;
     data = state_write_section_header(data, STATE_COOKIE_TYPE, 0, STATE_TYPE_PATH_NODE);
     const unsigned int num = onion_backup_nodes(m->onion_c, nodes, NUM_SAVED_PATH_NODES);
-    const int l = pack_nodes(m->log, data, NUM_SAVED_PATH_NODES * packed_node_size(net_family_tcp_ipv6()), nodes, num);
+    const int l = pack_nodes(m->log, data, NUM_SAVED_PATH_NODES * packed_node_size(IP_TYPE_V6), nodes, num);
 
     if (l > 0) {
         const uint32_t len = l;
@@ -3396,7 +3397,7 @@ static void m_handle_friend_request(
  *
  * if error is not NULL it will be set to one of the values in the enum above.
  */
-Messenger *new_messenger(Mono_Time *mono_time, const Memory *mem, const Random *rng, const Network *ns,
+Messenger *new_messenger(Mono_Time *mono_time, const Memory *mem, const Memory *secure_mem, const Random *rng, const Network *ns,
                          Messenger_Options *options, Messenger_Error *error)
 {
     if (options == nullptr) {
@@ -3416,6 +3417,7 @@ Messenger *new_messenger(Mono_Time *mono_time, const Memory *mem, const Random *
     m->log = options->log;
     m->mono_time = mono_time;
     m->mem = mem;
+    m->secure_mem = secure_mem;
     m->rng = rng;
     m->ns = ns;
     m->forwarding = nullptr;
@@ -3459,7 +3461,7 @@ Messenger *new_messenger(Mono_Time *mono_time, const Memory *mem, const Random *
     }
     m->net = net;
 
-    DHT *dht = new_dht(m->log, m->mem, m->rng, m->ns, m->mono_time, m->net, options->hole_punching_enabled, options->local_discovery_enabled);
+    DHT *dht = new_dht(m->log, m->mem, m->secure_mem, m->rng, m->ns, m->mono_time, m->net, options->hole_punching_enabled, options->local_discovery_enabled);
     if (dht == nullptr) {
         kill_networking(m->net);
         friendreq_kill(m->fr);
@@ -3479,7 +3481,8 @@ Messenger *new_messenger(Mono_Time *mono_time, const Memory *mem, const Random *
     }
     m->tcp_np = tcp_np;
 
-    Net_Crypto *net_crypto = new_net_crypto(m->log, m->mem, m->rng, m->ns, m->mono_time, m->net, m->dht, &m_dht_funcs, &options->proxy_info, m->tcp_np);
+    const Net_Crypto_DHT nc_dht = {&m_dht_funcs, m->dht};
+    Net_Crypto *net_crypto = new_net_crypto(m->log, m->mem, m->rng, m->ns, m->mono_time, m->net, &nc_dht, &options->proxy_info, m->tcp_np);
 
     if (net_crypto == nullptr) {
         LOGGER_WARNING(m->log, "net_crypto initialisation failed");
@@ -3510,12 +3513,12 @@ Messenger *new_messenger(Mono_Time *mono_time, const Memory *mem, const Random *
     if (options->dht_announcements_enabled) {
         m->forwarding = new_forwarding(m->log, m->mem, m->rng, m->mono_time, m->dht, m->net);
         if (m->forwarding != nullptr) {
-            m->announce = new_announcements(m->log, m->mem, m->rng, m->mono_time, m->forwarding, m->dht, m->net);
+            m->announce = new_announcements(m->log, m->mem, m->secure_mem, m->rng, m->mono_time, m->forwarding, m->dht, m->net);
         }
     }
 
-    Onion *onion = new_onion(m->log, m->mem, m->mono_time, m->rng, m->dht, m->net);
-    Onion_Announce *onion_a = new_onion_announce(m->log, m->mem, m->rng, m->mono_time, m->dht, m->net);
+    Onion *onion = new_onion(m->log, m->mem, m->secure_mem, m->mono_time, m->rng, m->dht, m->net);
+    Onion_Announce *onion_a = new_onion_announce(m->log, m->mem, m->secure_mem, m->rng, m->mono_time, m->dht, m->net);
     Onion_Client *onion_c = new_onion_client(m->log, m->mem, m->rng, m->mono_time, m->net_crypto, m->dht, m->net);
     Friend_Connections *fr_c = nullptr;
 
@@ -3529,9 +3532,9 @@ Messenger *new_messenger(Mono_Time *mono_time, const Memory *mem, const Random *
 
         kill_onion(onion);
         kill_onion_announce(onion_a);
+        kill_friend_connections(fr_c);
         kill_onion_client(onion_c);
         kill_gca(m->group_announce);
-        kill_friend_connections(fr_c);
         kill_announcements(m->announce);
         kill_forwarding(m->forwarding);
         kill_net_crypto(m->net_crypto);
@@ -3555,9 +3558,9 @@ Messenger *new_messenger(Mono_Time *mono_time, const Memory *mem, const Random *
 
         kill_onion(m->onion);
         kill_onion_announce(m->onion_a);
+        kill_friend_connections(m->fr_c);
         kill_onion_client(m->onion_c);
         kill_gca(m->group_announce);
-        kill_friend_connections(m->fr_c);
         kill_announcements(m->announce);
         kill_forwarding(m->forwarding);
         kill_net_crypto(m->net_crypto);

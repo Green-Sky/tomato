@@ -25,6 +25,7 @@
 #include "shared_key_cache.h"
 #include "sort.h"
 #include "state.h"
+#include "util.h"
 
 /** The timeout after which a node is discarded completely. */
 #define KILL_NODE_TIMEOUT (BAD_NODE_TIMEOUT + PING_INTERVAL)
@@ -215,9 +216,10 @@ static IP_Port ip_port_normalize(const IP_Port *_Nonnull ip_port)
 {
     IP_Port res = *ip_port;
 
-    if (net_family_is_ipv6(res.ip.family) && ipv6_ipv4_in_v6(&res.ip.ip.v6)) {
-        res.ip.family = net_family_ipv4();
-        res.ip.ip.v4.uint32 = res.ip.ip.v6.uint32[3];
+    if (res.ip.type == IP_TYPE_V6 && ipv6_ipv4_in_v6(&res.ip.value.v6)) {
+        const uint32_t ip4 = res.ip.value.v6.uint32[3];
+        res.ip.type = IP_TYPE_V4;
+        res.ip.value.v4.uint32 = ip4;
     }
 
     return res;
@@ -357,13 +359,13 @@ int handle_request(const Memory *mem, const uint8_t *self_public_key, const uint
     return len1;
 }
 
-int packed_node_size(Family ip_family)
+int packed_node_size(IP_Type type)
 {
-    if (net_family_is_ipv4(ip_family) || net_family_is_tcp_ipv4(ip_family)) {
+    if (type == IP_TYPE_V4) {
         return PACKED_NODE_SIZE_IP4;
     }
 
-    if (net_family_is_ipv6(ip_family) || net_family_is_tcp_ipv6(ip_family)) {
+    if (type == IP_TYPE_V6) {
         return PACKED_NODE_SIZE_IP6;
     }
 
@@ -413,7 +415,7 @@ int dht_create_packet(const Memory *mem, const Random *rng,
 static bool bin_pack_node_handler(const void *_Nonnull arr, uint32_t index, const Logger *_Nonnull logger, Bin_Pack *_Nonnull bp)
 {
     const Node_format *nodes = (const Node_format *)arr;
-    return bin_pack_ip_port(bp, logger, &nodes[index].ip_port)
+    return bin_pack_node_address(bp, logger, nodes[index].transport, &nodes[index].ip_port)
            && bin_pack_bin_b(bp, nodes[index].public_key, CRYPTO_PUBLIC_KEY_SIZE);
 }
 
@@ -437,7 +439,7 @@ int unpack_nodes(Node_format *nodes, uint16_t max_num_nodes, uint16_t *processed
     uint32_t len_processed = 0;
 
     while (num < max_num_nodes && len_processed < length) {
-        const int ipp_size = unpack_ip_port(&nodes[num].ip_port, data + len_processed, length - len_processed, tcp_enabled);
+        const int ipp_size = unpack_node_address(&nodes[num].transport, &nodes[num].ip_port, data + len_processed, length - len_processed, tcp_enabled);
 
         if (ipp_size == -1) {
             break;
@@ -518,8 +520,8 @@ static uint32_t index_of_client_ip_port(const Client_data *_Nullable array, uint
 {
     assert(size == 0 || array != nullptr);
     for (uint32_t i = 0; i < size; ++i) {
-        if ((net_family_is_ipv4(ip_port->ip.family) && ipport_equal(&array[i].assoc4.ip_port, ip_port)) ||
-                (net_family_is_ipv6(ip_port->ip.family) && ipport_equal(&array[i].assoc6.ip_port, ip_port))) {
+        if ((ip_port->ip.type == IP_TYPE_V4 && ipport_equal(&array[i].assoc4.ip_port, ip_port)) ||
+                (ip_port->ip.type == IP_TYPE_V6 && ipport_equal(&array[i].assoc6.ip_port, ip_port))) {
             return i;
         }
     }
@@ -533,10 +535,10 @@ static void update_client(const Logger *_Nonnull log, const Mono_Time *_Nonnull 
     IPPTsPng *assoc;
     int ip_version;
 
-    if (net_family_is_ipv4(ip_port->ip.family)) {
+    if (ip_port->ip.type == IP_TYPE_V4) {
         assoc = &client->assoc4;
         ip_version = 4;
-    } else if (net_family_is_ipv6(ip_port->ip.family)) {
+    } else if (ip_port->ip.type == IP_TYPE_V6) {
         assoc = &client->assoc6;
         ip_version = 6;
     } else {
@@ -594,7 +596,7 @@ static bool client_or_ip_port_in_list(const Logger *_Nonnull log, const Mono_Tim
     IPPTsPng *assoc;
     int ip_version;
 
-    if (net_family_is_ipv4(ip_port->ip.family)) {
+    if (ip_port->ip.type == IP_TYPE_V4) {
         assoc = &list[index].assoc4;
         ip_version = 4;
     } else {
@@ -613,10 +615,10 @@ static bool client_or_ip_port_in_list(const Logger *_Nonnull log, const Mono_Tim
      * If there was an association for the other IP version, it's now invalid for this new identity.
      */
     if (ip_version == 4) {
-        const IPPTsPng empty_ipptspng = {{{{0}}}};
+        const IPPTsPng empty_ipptspng = {{{IP_TYPE_UNSPEC}}};
         list[index].assoc6 = empty_ipptspng;
     } else {
-        const IPPTsPng empty_ipptspng = {{{{0}}}};
+        const IPPTsPng empty_ipptspng = {{{IP_TYPE_UNSPEC}}};
         list[index].assoc4 = empty_ipptspng;
     }
 
@@ -643,6 +645,7 @@ bool add_to_list(
 
             memcpy(node->public_key, pk_cur, CRYPTO_PUBLIC_KEY_SIZE);
             node->ip_port = ip_port_cur;
+            node->transport = TRANSPORT_UDP;
 
             memcpy(pk_cur, pk_bak, CRYPTO_PUBLIC_KEY_SIZE);
             ip_port_cur = ip_port_bak;
@@ -656,10 +659,10 @@ bool add_to_list(
 /**
  * helper for `get_close_nodes()`. argument list is a monster :D
  */
-static void get_close_nodes_inner(uint64_t cur_time, const uint8_t *_Nonnull public_key, Node_format *_Nonnull nodes_list, uint32_t *_Nonnull num_nodes_ptr, Family sa_family,
+static void get_close_nodes_inner(uint64_t cur_time, const uint8_t *_Nonnull public_key, Node_format *_Nonnull nodes_list, uint32_t *_Nonnull num_nodes_ptr, IP_Type sa_family,
                                   const Client_data *_Nonnull client_list, uint32_t client_list_length, bool is_lan, bool want_announce)
 {
-    if (!net_family_is_ipv4(sa_family) && !net_family_is_ipv6(sa_family) && !net_family_is_unspec(sa_family)) {
+    if (sa_family != IP_TYPE_V4 && sa_family != IP_TYPE_V6 && sa_family != IP_TYPE_UNSPEC) {
         return;
     }
 
@@ -669,9 +672,9 @@ static void get_close_nodes_inner(uint64_t cur_time, const uint8_t *_Nonnull pub
         const Client_data *const client = &client_list[i];
         const IPPTsPng *ipptp;
 
-        if (net_family_is_ipv4(sa_family)) {
+        if (sa_family == IP_TYPE_V4) {
             ipptp = &client->assoc4;
-        } else if (net_family_is_ipv6(sa_family)) {
+        } else if (sa_family == IP_TYPE_V6) {
             ipptp = &client->assoc6;
         } else if (client->assoc4.timestamp >= client->assoc6.timestamp) {
             ipptp = &client->assoc4;
@@ -705,6 +708,7 @@ static void get_close_nodes_inner(uint64_t cur_time, const uint8_t *_Nonnull pub
         if (num_nodes < MAX_SENT_NODES) {
             memcpy(nodes_list[num_nodes].public_key, client->public_key, CRYPTO_PUBLIC_KEY_SIZE);
             nodes_list[num_nodes].ip_port = ipptp->ip_port;
+            nodes_list[num_nodes].transport = TRANSPORT_UDP;
             ++num_nodes;
         } else {
             // TODO(zugz): this could be made significantly more efficient by
@@ -722,7 +726,7 @@ static void get_close_nodes_inner(uint64_t cur_time, const uint8_t *_Nonnull pub
  *
  * want_announce: return only nodes which implement the dht announcements protocol.
  */
-static int get_somewhat_close_nodes(uint64_t cur_time, const uint8_t *_Nonnull public_key, Node_format nodes_list[_Nonnull MAX_SENT_NODES], Family sa_family,
+static int get_somewhat_close_nodes(uint64_t cur_time, const uint8_t *_Nonnull public_key, Node_format nodes_list[_Nonnull MAX_SENT_NODES], IP_Type sa_family,
                                     const Client_data *_Nonnull close_clientlist, const DHT_Friend *_Nonnull friends_list, uint16_t friends_list_size, bool is_lan, bool want_announce)
 {
     for (uint16_t i = 0; i < MAX_SENT_NODES; ++i) {
@@ -751,7 +755,7 @@ static int get_somewhat_close_nodes(uint64_t cur_time, const uint8_t *_Nonnull p
 
 int get_close_nodes(
     const DHT *dht, const uint8_t *public_key,
-    Node_format nodes_list[MAX_SENT_NODES], Family sa_family,
+    Node_format nodes_list[MAX_SENT_NODES], IP_Type sa_family,
     bool is_lan, bool want_announce)
 {
     return get_somewhat_close_nodes(
@@ -980,7 +984,7 @@ static void update_client_with_reset(const Mono_Time *_Nonnull mono_time, Client
     IPPTsPng *ipptp_write = nullptr;
     IPPTsPng *ipptp_clear = nullptr;
 
-    if (net_family_is_ipv4(ip_port->ip.family)) {
+    if (ip_port->ip.type == IP_TYPE_V4) {
         ipptp_write = &client->assoc4;
         ipptp_clear = &client->assoc6;
     } else {
@@ -997,7 +1001,7 @@ static void update_client_with_reset(const Mono_Time *_Nonnull mono_time, Client
     ipptp_write->ret_ip_self = false;
 
     /* zero out other address */
-    const IPPTsPng empty_ipptp = {{{{0}}}};
+    const IPPTsPng empty_ipptp = {{{IP_TYPE_UNSPEC}}};
     *ipptp_clear = empty_ipptp;
 }
 
@@ -1019,7 +1023,7 @@ static void update_client_with_reset(const Mono_Time *_Nonnull mono_time, Client
 static bool replace_all(const DHT *_Nonnull dht, Client_data *_Nonnull list, uint16_t length, const uint8_t *_Nonnull public_key, const IP_Port *_Nonnull ip_port,
                         const uint8_t *_Nonnull comp_public_key)
 {
-    if (!net_family_is_ipv4(ip_port->ip.family) && !net_family_is_ipv6(ip_port->ip.family)) {
+    if (ip_port->ip.type != IP_TYPE_V4 && ip_port->ip.type != IP_TYPE_V6) {
         return false;
     }
 
@@ -1092,7 +1096,7 @@ static bool is_pk_in_client_list(const Client_data *_Nonnull list, unsigned int 
         return false;
     }
 
-    const IPPTsPng *assoc = net_family_is_ipv4(ip_port->ip.family)
+    const IPPTsPng *assoc = ip_port->ip.type == IP_TYPE_V4
                             ? &list[index].assoc4
                             : &list[index].assoc6;
 
@@ -1135,6 +1139,7 @@ static bool ping_node_from_nodes_response_ok(DHT *_Nonnull dht, const uint8_t *_
             if (*num < MAX_CLOSE_TO_BOOTSTRAP_NODES) {
                 memcpy(dht->to_bootstrap[*num].public_key, public_key, CRYPTO_PUBLIC_KEY_SIZE);
                 dht->to_bootstrap[*num].ip_port = *ip_port;
+                dht->to_bootstrap[*num].transport = TRANSPORT_UDP;
                 ++*num;
             } else {
                 // TODO(irungentoo): ipv6 vs v4
@@ -1247,9 +1252,9 @@ static bool update_client_data(const Mono_Time *_Nonnull mono_time, Client_data 
     Client_data *const data = &array[index];
     IPPTsPng *assoc;
 
-    if (net_family_is_ipv4(ip_port->ip.family)) {
+    if (ip_port->ip.type == IP_TYPE_V4) {
         assoc = &data->assoc4;
-    } else if (net_family_is_ipv6(ip_port->ip.family)) {
+    } else if (ip_port->ip.type == IP_TYPE_V6) {
         assoc = &data->assoc6;
     } else {
         return true;
@@ -1295,7 +1300,7 @@ bool dht_send_nodes_request(DHT *dht, const IP_Port *ip_port, const uint8_t *pub
 
     uint8_t plain_message[PACKED_NODE_SIZE_IP6];
 
-    Node_format receiver;
+    Node_format receiver = empty_node_format;
     memcpy(receiver.public_key, public_key, CRYPTO_PUBLIC_KEY_SIZE);
     receiver.ip_port = *ip_port;
 
@@ -1356,7 +1361,7 @@ static int send_nodes_response(const DHT *_Nonnull dht, const IP_Port *_Nonnull 
 
     Node_format nodes_list[MAX_SENT_NODES];
     const uint32_t num_nodes =
-        get_close_nodes(dht, client_id, nodes_list, net_family_unspec(), ip_is_lan(&ip_port->ip), false);
+        get_close_nodes(dht, client_id, nodes_list, IP_TYPE_UNSPEC, ip_is_lan(&ip_port->ip), false);
 
     VLA(uint8_t, plain, 1 + node_format_size * MAX_SENT_NODES + length);
 
@@ -1630,7 +1635,7 @@ int dht_addfriend(DHT *dht, const uint8_t *public_key, dht_ip_cb *ip_callback,
     *lock_token = dht_friend_lock(dht_friend, ip_callback, data, number);
     assert(*lock_token != 0); // Friend was newly allocated
 
-    dht_friend->num_to_bootstrap = get_close_nodes(dht, dht_friend->public_key, dht_friend->to_bootstrap, net_family_unspec(),
+    dht_friend->num_to_bootstrap = get_close_nodes(dht, dht_friend->public_key, dht_friend->to_bootstrap, IP_TYPE_UNSPEC,
                                    true, false);
 
     return 0;
@@ -1868,7 +1873,7 @@ bool dht_bootstrap_from_address(DHT *dht, const char *address, bool ipv6enabled,
 
     if (ipv6enabled) {
         /* setup for getting BOTH: an IPv6 AND an IPv4 address */
-        ip_port_v64.ip.family = net_family_unspec();
+        ip_port_v64.ip.type = IP_TYPE_UNSPEC;
         ip_reset(&ip_port_v4.ip);
         ip_extra = &ip_port_v4.ip;
     }
@@ -2392,6 +2397,7 @@ static uint16_t list_nodes(const Random *_Nonnull rng, const Client_data *_Nonnu
         if (assoc != nullptr) {
             memcpy(nodes[count].public_key, list[i - 1].public_key, CRYPTO_PUBLIC_KEY_SIZE);
             nodes[count].ip_port = assoc->ip_port;
+            nodes[count].transport = TRANSPORT_UDP;
             ++count;
 
             if (count >= max_num) {
@@ -2521,7 +2527,7 @@ static int handle_lan_discovery(void *_Nonnull object, const IP_Port *_Nonnull s
 
 /*----------------------------------------------------------------------------------*/
 
-DHT *new_dht(const Logger *log, const Memory *mem, const Random *rng, const Network *ns,
+DHT *new_dht(const Logger *log, const Memory *mem, const Memory *secure_mem, const Random *rng, const Network *ns,
              Mono_Time *mono_time, Networking_Core *net,
              bool hole_punching_enabled, bool lan_discovery_enabled)
 {
@@ -2569,7 +2575,7 @@ DHT *new_dht(const Logger *log, const Memory *mem, const Random *rng, const Netw
 
     crypto_new_keypair(rng, dht->self_public_key, dht->self_secret_key);
 
-    Shared_Key_Cache *const temp_shared_keys_recv = shared_key_cache_new(log, mono_time, mem, dht->self_secret_key, KEYS_TIMEOUT, MAX_KEYS_PER_SLOT);
+    Shared_Key_Cache *const temp_shared_keys_recv = shared_key_cache_new(log, mono_time, mem, secure_mem, dht->self_secret_key, KEYS_TIMEOUT, MAX_KEYS_PER_SLOT);
 
     if (temp_shared_keys_recv == nullptr) {
         LOGGER_ERROR(log, "failed to initialise shared key cache");
@@ -2579,7 +2585,7 @@ DHT *new_dht(const Logger *log, const Memory *mem, const Random *rng, const Netw
 
     dht->shared_keys_recv = temp_shared_keys_recv;
 
-    Shared_Key_Cache *const temp_shared_keys_sent = shared_key_cache_new(log, mono_time, mem, dht->self_secret_key, KEYS_TIMEOUT, MAX_KEYS_PER_SLOT);
+    Shared_Key_Cache *const temp_shared_keys_sent = shared_key_cache_new(log, mono_time, mem, secure_mem, dht->self_secret_key, KEYS_TIMEOUT, MAX_KEYS_PER_SLOT);
 
     if (temp_shared_keys_sent == nullptr) {
         LOGGER_ERROR(log, "failed to initialise shared key cache");
@@ -2655,6 +2661,10 @@ void kill_dht(DHT *dht)
     networking_registerhandler(dht->net, NET_PACKET_LAN_DISCOVERY, nullptr, nullptr);
     cryptopacket_registerhandler(dht, CRYPTO_PACKET_NAT_PING, nullptr, nullptr);
 
+#ifdef CHECK_ANNOUNCE_NODE
+    networking_registerhandler(dht->net, NET_PACKET_DATA_SEARCH_RESPONSE, nullptr, nullptr);
+#endif /* CHECK_ANNOUNCE_NODE */
+
     shared_key_cache_free(dht->shared_keys_recv);
     shared_key_cache_free(dht->shared_keys_sent);
     ping_array_kill(dht->dht_ping_array);
@@ -2704,10 +2714,48 @@ static bool node_in_list(const Node_format *_Nonnull list, uint32_t length, cons
     return false;
 }
 
+/** Whether the close list or one of the first num_friends friends' lists has the node. */
+static bool node_in_dht_lists(const DHT *_Nonnull dht, uint32_t num_friends, const Node_format *_Nonnull node)
+{
+    if (node_in_client_list(dht->close_clientlist, LCLIENT_LIST, node)) {
+        return true;
+    }
+
+    for (uint32_t i = 0; i < num_friends; ++i) {
+        if (node_in_client_list(dht->friends_list[i].client_list, MAX_FRIEND_CLIENTS, node)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 typedef void dht_gather_cb(const uint8_t public_key[_Nonnull CRYPTO_PUBLIC_KEY_SIZE], const IP_Port *_Nonnull ipport, void *_Nullable userdata);
 
+/** Gathers a friend's client, unless the close list or an earlier friend's list already gave it. */
+static uint32_t dht_save_gather_friend_client(const DHT *_Nonnull dht, uint32_t friend_index,
+        const uint8_t public_key[_Nonnull CRYPTO_PUBLIC_KEY_SIZE], const IPPTsPng *_Nonnull assoc,
+        dht_gather_cb *_Nonnull callback, void *_Nullable userdata)
+{
+    if (assoc->timestamp == 0) {
+        return 0;
+    }
+
+    Node_format node;
+    memcpy(node.public_key, public_key, CRYPTO_PUBLIC_KEY_SIZE);
+    node.ip_port = assoc->ip_port;
+    node.transport = TRANSPORT_UDP;
+
+    if (node_in_dht_lists(dht, friend_index, &node)) {
+        return 0;
+    }
+
+    callback(public_key, &assoc->ip_port, userdata);
+    return 1;
+}
+
 /** Calls callback for each entry worth saving */
-static void dht_save_gather(const DHT *dht, dht_gather_cb *_Nonnull callback, void *_Nullable userdata)
+static void dht_save_gather(const DHT *_Nonnull dht, dht_gather_cb *_Nonnull callback, void *_Nullable userdata)
 {
     uint32_t entries = 0;
 
@@ -2726,31 +2774,17 @@ static void dht_save_gather(const DHT *dht, dht_gather_cb *_Nonnull callback, vo
         const DHT_Friend *const fr = &dht->friends_list[i];
 
         for (uint32_t j = 0; j < MAX_FRIEND_CLIENTS; ++j) {
-            if (fr->client_list[j].assoc4.timestamp != 0) {
-                callback(fr->client_list[j].public_key, &fr->client_list[j].assoc4.ip_port, userdata);
-                ++entries;
-            }
-            if (fr->client_list[j].assoc6.timestamp != 0) {
-                callback(fr->client_list[j].public_key, &fr->client_list[j].assoc6.ip_port, userdata);
-                ++entries;
-            }
+            const Client_data *const client = &fr->client_list[j];
+            entries += dht_save_gather_friend_client(dht, i, client->public_key, &client->assoc4, callback, userdata);
+            entries += dht_save_gather_friend_client(dht, i, client->public_key, &client->assoc6, callback, userdata);
         }
     }
 
+    const uint32_t num_saved_friends = min_u32(DHT_FAKE_FRIEND_NUMBER, dht->num_friends);
+
     for (uint32_t i = 0; i < dht->loaded_num_nodes && entries < MAX_SAVED_DHT_NODES; ++i) {
         /* check for duplicate */
-        if (node_in_client_list(dht->close_clientlist, LCLIENT_LIST, &dht->loaded_nodes_list[i])) {
-            continue;
-        }
-        bool exists = false;
-        for (uint32_t j = 0; j < DHT_FAKE_FRIEND_NUMBER && j < dht->num_friends; ++j) {
-            const DHT_Friend *const fr = &dht->friends_list[j];
-            if (node_in_client_list(fr->client_list, MAX_FRIEND_CLIENTS, &dht->loaded_nodes_list[i])) {
-                exists = true;
-                break;
-            }
-        }
-        if (exists) {
+        if (node_in_dht_lists(dht, num_saved_friends, &dht->loaded_nodes_list[i])) {
             continue;
         }
 
@@ -2767,7 +2801,7 @@ static void dht_save_gather(const DHT *dht, dht_gather_cb *_Nonnull callback, vo
 static void cb_dht_save_size_only(const uint8_t public_key[_Nonnull CRYPTO_PUBLIC_KEY_SIZE], const IP_Port *_Nonnull ipport, void *_Nullable userdata)
 {
     uint32_t *packed_size = (uint32_t *)userdata;
-    *packed_size += packed_node_size(ipport->ip.family);
+    *packed_size += packed_node_size(ipport->ip.type);
 }
 
 /** Get the size of the DHT (for saving). */
@@ -2794,6 +2828,7 @@ static void cb_dht_save(const uint8_t public_key[_Nonnull CRYPTO_PUBLIC_KEY_SIZE
 
     memcpy(cb_ctx->clients[cb_ctx->clients_num].public_key, public_key, CRYPTO_PUBLIC_KEY_SIZE);
     cb_ctx->clients[cb_ctx->clients_num].ip_port = *ipport;
+    cb_ctx->clients[cb_ctx->clients_num].transport = TRANSPORT_UDP;
     ++cb_ctx->clients_num;
 }
 

@@ -137,8 +137,9 @@ void crypto_memzero(void *_Nonnull data, size_t length);
  * @brief Compute a SHA256 hash (32 bytes).
  *
  * @param[out] hash The SHA256 hash of @p data will be written to this byte array.
+ * @param data The data to hash. It can be NULL if @p length is 0.
  */
-void crypto_sha256(uint8_t hash[_Nonnull CRYPTO_SHA256_SIZE], const uint8_t *_Nonnull data, size_t length);
+void crypto_sha256(uint8_t hash[_Nonnull CRYPTO_SHA256_SIZE], const uint8_t *_Nullable data, size_t length);
 
 /**
  * @brief Compute a SHA512 hash (64 bytes).
@@ -354,6 +355,9 @@ int32_t decrypt_data(const Memory *_Nonnull mem, const uint8_t public_key[_Nonnu
  * Use if this is not a one-time communication. `encrypt_precompute` does the
  * shared-key generation once so it does not have to be performed on every
  * encrypt/decrypt.
+ * When it fails, it either does not touch @p shared_key, or it was zeroed-out.
+ *
+ * @retval 0 on success.
  */
 int32_t encrypt_precompute(const uint8_t public_key[_Nonnull CRYPTO_PUBLIC_KEY_SIZE], const uint8_t secret_key[_Nonnull CRYPTO_SECRET_KEY_SIZE],
                            uint8_t shared_key[_Nonnull CRYPTO_SHARED_KEY_SIZE]);
@@ -400,29 +404,6 @@ void increment_nonce_number(uint8_t nonce[_Nonnull CRYPTO_NONCE_SIZE], uint32_t 
  * @brief Fill a key @ref CRYPTO_SYMMETRIC_KEY_SIZE big with random bytes.
  */
 void new_symmetric_key(const Random *_Nonnull rng, uint8_t key[_Nonnull CRYPTO_SYMMETRIC_KEY_SIZE]);
-
-/**
- * @brief Locks `length` bytes of memory pointed to by `data`.
- *
- * This will attempt to prevent the specified memory region from being swapped
- * to disk.
- *
- * @return true on success.
- */
-bool crypto_memlock(void *_Nonnull data, size_t length);
-
-/**
- * @brief Unlocks `length` bytes of memory pointed to by `data`.
- *
- * This allows the specified memory region to be swapped to disk.
- *
- * This function call has the side effect of zeroing the specified memory region
- * whether or not it succeeds. Therefore it should only be used once the memory
- * is no longer in use.
- *
- * @return true on success.
- */
-bool crypto_memunlock(void *_Nonnull data, size_t length);
 
 /**
  * @brief Generate a random secret HMAC key.

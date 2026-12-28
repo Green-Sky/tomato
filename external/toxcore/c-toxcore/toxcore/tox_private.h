@@ -19,6 +19,11 @@
 extern "C" {
 #endif
 
+/**
+ * @brief The current monotonic time in milliseconds.
+ *
+ * @thread any
+ */
 typedef uint64_t tox_mono_time_cb(void *_Nullable user_data);
 
 typedef struct Random Random;
@@ -31,6 +36,8 @@ typedef struct Tox_System {
     const Random *_Nullable rng;
     const Network *_Nullable ns;
     const Memory *_Nullable mem;
+    /** Memory allocator for secrets. If null, `mem` is used. */
+    const Memory *_Nullable secure_mem;
 } Tox_System;
 
 Tox_System tox_default_system(void);
@@ -46,7 +53,7 @@ typedef enum Tox_Err_New_Testing {
     TOX_ERR_NEW_TESTING_NULL,
 } Tox_Err_New_Testing;
 
-Tox *_Nullable tox_new_testing(const Tox_Options *_Nonnull options, Tox_Err_New *_Nullable error, const Tox_Options_Testing *_Nonnull testing, Tox_Err_New_Testing *_Nullable testing_error);
+Tox *_Nullable tox_new_testing(const Tox_Options *_Nullable options, Tox_Err_New *_Nullable error, const Tox_Options_Testing *_Nullable testing, Tox_Err_New_Testing *_Nullable testing_error);
 
 typedef enum Tox_Err_Iterate_Options_New {
     TOX_ERR_ITERATE_OPTIONS_NEW_OK,
@@ -69,6 +76,8 @@ Tox_Iterate_Options *_Nullable tox_iterate_options_new(Tox_Err_Iterate_Options_N
 
 /**
  * Frees the options object.
+ *
+ * This function behaves like `free()`, so NULL is an acceptable argument value.
  */
 void tox_iterate_options_free(Tox_Iterate_Options *_Nullable options);
 
@@ -126,7 +135,7 @@ void tox_callback_friend_lossless_packet_per_pktid(Tox *_Nonnull tox, tox_friend
  * conference invite. Otherwise it works the same: the first byte of `data` is
  * the packet ID.
  */
-bool tox_friend_send_lossless_packet_any_id(Tox *_Nonnull tox, uint32_t friend_number, const uint8_t *_Nonnull data, size_t length,
+bool tox_friend_send_lossless_packet_any_id(Tox *_Nonnull tox, uint32_t friend_number, const uint8_t *_Nullable data, size_t length,
         Tox_Err_Friend_Custom_Packet *_Nullable error);
 
 void tox_set_av_object(Tox *_Nonnull tox, void *_Nullable object);
@@ -158,8 +167,8 @@ uint32_t tox_dht_node_public_key_size(void);
  * @param port The node's port.
  */
 typedef void tox_dht_nodes_response_cb(
-    Tox *_Nonnull tox, const uint8_t *_Nonnull public_key, const char *_Nonnull ip, uint32_t ip_length,
-    uint16_t port, void *_Nullable user_data);
+    Tox *_Nonnull tox, const uint8_t public_key[_Nonnull TOX_PUBLIC_KEY_SIZE], const char *_Nonnull ip, uint32_t ip_length,
+    Tox_Port port, void *_Nullable user_data);
 
 /**
  * Set the callback for the `dht_nodes_response` event. Pass NULL to unset.
@@ -217,8 +226,8 @@ typedef enum Tox_Err_Dht_Send_Nodes_Request {
  *
  * @return true on success.
  */
-bool tox_dht_send_nodes_request(const Tox *_Nonnull tox, const uint8_t *_Nonnull public_key, const char *_Nonnull ip, uint16_t port,
-                                const uint8_t *_Nonnull target_public_key, Tox_Err_Dht_Send_Nodes_Request *_Nullable error);
+bool tox_dht_send_nodes_request(const Tox *_Nonnull tox, const uint8_t public_key[_Nullable TOX_DHT_NODE_PUBLIC_KEY_SIZE], const char *_Nullable ip, Tox_Port port,
+                                const uint8_t target_public_key[_Nullable TOX_DHT_NODE_PUBLIC_KEY_SIZE], Tox_Err_Dht_Send_Nodes_Request *_Nullable error);
 
 /**
  * This function returns the number of DHT nodes in the closelist.

@@ -170,6 +170,7 @@ int create_data_request(const Memory *mem, const Random *rng, uint8_t *packet, u
 
     const int len = encrypt_data(mem, encrypt_public_key, random_secret_key, packet + 1 + CRYPTO_PUBLIC_KEY_SIZE, data, length,
                                  packet + 1 + CRYPTO_PUBLIC_KEY_SIZE + CRYPTO_NONCE_SIZE + CRYPTO_PUBLIC_KEY_SIZE);
+    crypto_memzero(random_secret_key, sizeof(random_secret_key));
 
     if (1 + CRYPTO_PUBLIC_KEY_SIZE + CRYPTO_NONCE_SIZE + CRYPTO_PUBLIC_KEY_SIZE + len != DATA_REQUEST_MIN_SIZE +
             length) {
@@ -215,7 +216,11 @@ int send_announce_request(
         return -1;
     }
 
-    if (sendpacket(net, &path->ip_port1, packet, len) != len) {
+    if (path->dest1.type != DESTINATION_TYPE_UDP) {
+        return -1;
+    }
+
+    if (sendpacket(net, &path->dest1.value.udp, packet, len) != len) {
         return -1;
     }
 
@@ -257,7 +262,11 @@ int send_data_request(
         return -1;
     }
 
-    if (sendpacket(net, &path->ip_port1, packet, len) != len) {
+    if (path->dest1.type != DESTINATION_TYPE_UDP) {
+        return -1;
+    }
+
+    if (sendpacket(net, &path->dest1.value.udp, packet, len) != len) {
         return -1;
     }
 
@@ -524,7 +533,7 @@ static int handle_announce_request_common(
     /* Respond with a announce response packet */
     Node_format nodes_list[MAX_SENT_NODES];
     const unsigned int num_nodes =
-        get_close_nodes(onion_a->dht, plain + ONION_PING_ID_SIZE, nodes_list, net_family_unspec(), ip_is_lan(&source->ip), false);
+        get_close_nodes(onion_a->dht, plain + ONION_PING_ID_SIZE, nodes_list, IP_TYPE_UNSPEC, ip_is_lan(&source->ip), false);
 
     assert(num_nodes <= UINT8_MAX);
 
@@ -702,7 +711,7 @@ static int handle_data_request(void *_Nonnull object, const IP_Port *_Nonnull so
     return 0;
 }
 
-Onion_Announce *new_onion_announce(const Logger *log, const Memory *mem, const Random *rng, const Mono_Time *mono_time, DHT *dht,
+Onion_Announce *new_onion_announce(const Logger *log, const Memory *mem, const Memory *secure_mem, const Random *rng, const Mono_Time *mono_time, DHT *dht,
                                    Networking_Core *net)
 {
     if (dht == nullptr) {
@@ -715,7 +724,7 @@ Onion_Announce *new_onion_announce(const Logger *log, const Memory *mem, const R
         return nullptr;
     }
 
-    Shared_Key_Cache *const shared_keys_recv = shared_key_cache_new(log, mono_time, mem, dht_get_self_secret_key(dht), KEYS_TIMEOUT, MAX_KEYS_PER_SLOT);
+    Shared_Key_Cache *const shared_keys_recv = shared_key_cache_new(log, mono_time, mem, secure_mem, dht_get_self_secret_key(dht), KEYS_TIMEOUT, MAX_KEYS_PER_SLOT);
     if (shared_keys_recv == nullptr) {
         mem_delete(mem, onion_a);
         return nullptr;

@@ -108,26 +108,6 @@ void crypto_memzero(void *data, size_t length)
 #endif /* FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION */
 }
 
-bool crypto_memlock(void *data, size_t length)
-{
-#if defined(FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION)
-    return false;
-#else
-
-    return sodium_mlock(data, length) == 0;
-#endif /* FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION */
-}
-
-bool crypto_memunlock(void *data, size_t length)
-{
-#if defined(FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION)
-    return false;
-#else
-
-    return sodium_munlock(data, length) == 0;
-#endif /* FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION */
-}
-
 bool pk_equal(const uint8_t pk1[CRYPTO_PUBLIC_KEY_SIZE], const uint8_t pk2[CRYPTO_PUBLIC_KEY_SIZE])
 {
     return memcmp(pk1, pk2, CRYPTO_PUBLIC_KEY_SIZE) == 0;
@@ -275,7 +255,9 @@ int32_t encrypt_data(const Memory *mem,
     }
 
     uint8_t k[crypto_box_BEFORENMBYTES];
-    encrypt_precompute(public_key, secret_key, k);
+    if (encrypt_precompute(public_key, secret_key, k) != 0) {
+        return -1;
+    }
     const int ret = encrypt_data_symmetric(mem, k, nonce, plain, length, encrypted);
     crypto_memzero(k, sizeof(k));
     return ret;
@@ -292,7 +274,9 @@ int32_t decrypt_data(const Memory *mem,
     }
 
     uint8_t k[crypto_box_BEFORENMBYTES];
-    encrypt_precompute(public_key, secret_key, k);
+    if (encrypt_precompute(public_key, secret_key, k) != 0) {
+        return -1;
+    }
     const int ret = decrypt_data_symmetric(mem, k, nonce, encrypted, length, plain);
     crypto_memzero(k, sizeof(k));
     return ret;
@@ -381,7 +365,10 @@ void crypto_sha256(uint8_t hash[CRYPTO_SHA256_SIZE], const uint8_t *data, size_t
 {
 #ifdef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION
     memzero(hash, CRYPTO_SHA256_SIZE);
-    memcpy(hash, data, length < CRYPTO_SHA256_SIZE ? length : CRYPTO_SHA256_SIZE);
+
+    if (data != nullptr) {
+        memcpy(hash, data, length < CRYPTO_SHA256_SIZE ? length : CRYPTO_SHA256_SIZE);
+    }
 #else
     crypto_hash_sha256(hash, data, length);
 #endif /* FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION */

@@ -2,7 +2,7 @@
 // Copyright © 2023-2026 The TokTok team.
 
 // this file can be used to generate event.c files and the event getter
-// declarations in tox_events.h
+// declarations in tox_event.h
 // requires c++17
 
 #include <algorithm>
@@ -26,7 +26,7 @@ std::string str_toupper(std::string s) {
 }
 
 std::string output_folder = "out/events";
-std::string events_header = "out/tox_events.h";
+std::string events_header = "out/tox_event.h";
 
 struct EventTypeTrivial {
     std::string type; // eg uint32_t
@@ -61,7 +61,7 @@ std::string bin_pack_name_from_type(const std::string& type) {
         return "bin_pack_u64";
     } else if (type == "uint32_t") {
         return "bin_pack_u32";
-    } else if (type == "uint16_t") {
+    } else if (type == "uint16_t" || type == "Tox_Port") {
         return "bin_pack_u16";
     } else if (type == "uint8_t") {
         return "bin_pack_u8";
@@ -100,7 +100,7 @@ std::string bin_unpack_name_from_type(const std::string& type) {
         return "bin_unpack_u64";
     } else if (type == "uint32_t") {
         return "bin_unpack_u32";
-    } else if (type == "uint16_t") {
+    } else if (type == "uint16_t" || type == "Tox_Port") {
         return "bin_unpack_u16";
     } else if (type == "uint8_t") {
         return "bin_unpack_u8";
@@ -137,7 +137,7 @@ std::string bin_unpack_name_from_type(const std::string& type) {
 }
 
 std::string zero_initializer_for_type(const std::string& type) {
-    if (type == "uint64_t" || type == "uint32_t" || type == "uint16_t" || type == "uint8_t") {
+    if (type == "uint64_t" || type == "uint32_t" || type == "uint16_t" || type == "uint8_t" || type == "Tox_Port") {
         return "0";
     } else if (type == "bool") {
         return "false";
@@ -183,12 +183,16 @@ void generate_event_impl(const std::string& event_name, const std::vector<EventT
 
     bool need_string_h = false;
     bool need_tox_unpack_h = false;
+    bool need_tox_options_h = false;
     for (const auto& t : event_types) {
         std::visit(
             overloaded{
                 [&](const EventTypeTrivial& t) {
                     if (bin_unpack_name_from_type(t.type).rfind("tox_", 0) == 0) {
                         need_tox_unpack_h = true;
+                    }
+                    if (t.type == "Tox_Port") {
+                        need_tox_options_h = true;
                     }
                 },
                 [&](const EventTypeByteRange&) {
@@ -222,7 +226,13 @@ void generate_event_impl(const std::string& event_name, const std::vector<EventT
 #include "../mem.h"
 #include "../tox.h"
 #include "../tox_event.h"
+#include "../tox_event_struct.h"
 #include "../tox_events.h")";
+
+    if (need_tox_options_h) {
+        f << R"(
+#include "../tox_options.h")";
+    }
 
     if (need_tox_unpack_h) {
         f << R"(
@@ -455,7 +465,7 @@ void generate_event_impl(const std::string& event_name, const std::vector<EventT
             overloaded{
                 [&](const EventTypeTrivial& t) {
                     f << bin_pack_name_from_type(t.type);
-                    if (t.type.rfind("Tox_", 0) == 0) {
+                    if (bin_pack_name_from_type(t.type).rfind("tox_", 0) == 0) {
                         f << "(event->" << t.name << ", bp)";
                     } else {
                         f << "(bp, event->" << t.name << ")";
@@ -495,7 +505,7 @@ void generate_event_impl(const std::string& event_name, const std::vector<EventT
             overloaded{
                 [&](const EventTypeTrivial& t) {
                     f << bin_unpack_name_from_type(t.type);
-                    if (t.type.rfind("Tox_", 0) == 0) {
+                    if (bin_unpack_name_from_type(t.type).rfind("tox_", 0) == 0) {
                         f << "(&event->" << t.name << ", bu)";
                     } else {
                         f << "(bu, &event->" << t.name << ")";
@@ -666,7 +676,7 @@ void generate_event_impl(const std::string& event_name, const std::vector<EventT
     f << "}\n";
 }
 
-// Replaces the event typedefs and getters in tox_events.h, which come before
+// Replaces the event typedefs and getters in tox_event.h, which come before
 // the Tox_Event_Type enum, so the getters are in the same order as the members.
 void generate_event_decls(const std::vector<std::pair<std::string, std::vector<EventType>>>& event_defs) {
     std::ifstream in(events_header);
@@ -721,7 +731,7 @@ void generate_event_decls(const std::vector<std::pair<std::string, std::vector<E
 // c++ generate_event_c.cpp -std=c++17 && ./a.out Friend_Lossy_Packet && diff --color ../../toxcore/events/friend_lossy_packet.c out/friend_lossy_packet.c
 int main(int argc, char** argv) {
     // TODO: json?
-    // In tox_events.h order. Each event's members are in its struct and wire order.
+    // In tox_event.h order. Each event's members are in its struct and wire order.
     const std::vector<std::pair<std::string, std::vector<EventType>>> event_defs {
         {
             "Conference_Connected",
@@ -1031,7 +1041,7 @@ int main(int argc, char** argv) {
             {
                 EventTypeByteArray{"public_key", "TOX_PUBLIC_KEY_SIZE"},
                 EventTypeByteRange{"ip", "ip_length", "ip_length", "char", "uint32_t", true},
-                EventTypeTrivial{"uint16_t", "port"},
+                EventTypeTrivial{"Tox_Port", "port"},
             }
         },
     };

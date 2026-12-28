@@ -49,6 +49,37 @@ static void clear_array_entry(const Memory *_Nonnull mem, GC_Message_Array_Entry
     };
 }
 
+static void clear_array(const Memory *_Nonnull mem, GC_Message_Array_Entry *_Nullable array)
+{
+    if (array == nullptr) {
+        return;
+    }
+
+    for (uint16_t i = 0; i < GCC_BUFFER_SIZE; ++i) {
+        clear_array_entry(mem, &array[i]);
+    }
+}
+
+/** @brief Allocates a message array, unless we already have it.
+ *
+ * Return true on success.
+ */
+static bool ensure_array(const Memory *_Nonnull mem, GC_Message_Array_Entry *_Nullable *_Nonnull array)
+{
+    if (*array != nullptr) {
+        return true;
+    }
+
+    GC_Message_Array_Entry *new_array = (GC_Message_Array_Entry *)mem_valloc(mem, GCC_BUFFER_SIZE, sizeof(GC_Message_Array_Entry));
+
+    if (new_array == nullptr) {
+        return false;
+    }
+
+    *array = new_array;
+    return true;
+}
+
 /**
  * Clears every send array message from queue starting at the index designated by
  * `start_id` and ending at `end_id`, and sets the send_message_id for `gconn`
@@ -72,8 +103,10 @@ uint16_t gcc_get_array_index(uint64_t message_id)
     return message_id % GCC_BUFFER_SIZE;
 }
 
-void gcc_set_send_message_id(GC_Connection *gconn, uint64_t id)
+void gcc_set_send_message_id(const Memory *mem, GC_Connection *gconn, uint64_t id)
 {
+    clear_array(mem, gconn->send_array);
+
     gconn->send_message_id = id;
     gconn->send_array_start = id % GCC_BUFFER_SIZE;
 }
@@ -142,6 +175,11 @@ static bool add_to_send_array(const Logger *_Nonnull log, const Memory *_Nonnull
         return false;
     }
 
+    if (!ensure_array(mem, &gconn->send_array)) {
+        LOGGER_ERROR(log, "Failed to allocate memory for send array");
+        return false;
+    }
+
     const uint16_t idx = gcc_get_array_index(gconn->send_message_id);
     GC_Message_Array_Entry *array_entry = &gconn->send_array[idx];
 
@@ -168,10 +206,7 @@ int gcc_send_lossless_packet(const GC_Chat *chat, GC_Connection *gconn, const ui
     // the same bad packet probably won't help much. Otherwise we don't care if it doesn't successfully
     // send through the wire as it will keep retrying until the connection times out.
     if (gcc_encrypt_and_send_lossless_packet(chat, gconn, data, length, message_id, packet_type) == -1) {
-        const uint16_t idx = gcc_get_array_index(message_id);
-        GC_Message_Array_Entry *array_entry = &gconn->send_array[idx];
-        clear_array_entry(chat->mem, array_entry);
-        gconn->send_message_id = message_id;
+        clear_send_queue_id_range(chat->mem, gconn, message_id, gconn->send_message_id);
         LOGGER_ERROR(chat->log, "Failed to encrypt payload: (type: 0x%02x, length: %d)", packet_type, length);
         return -2;
     }
@@ -187,7 +222,7 @@ bool gcc_send_lossless_packet_fragments(const GC_Chat *chat, GC_Connection *gcon
         return false;
     }
 
-    const uint16_t start_id = gconn->send_message_id;
+    const uint64_t start_id = gconn->send_message_id;
 
     // First packet segment is comprised of packet type + first chunk of payload
     uint8_t chunk[MAX_GC_PACKET_CHUNK_SIZE];
@@ -241,6 +276,10 @@ bool gcc_send_lossless_packet_fragments(const GC_Chat *chat, GC_Connection *gcon
 
 bool gcc_handle_ack(const Logger *log, const Memory *mem, GC_Connection *gconn, uint64_t message_id)
 {
+    if (gconn->send_array == nullptr) {
+        return true;
+    }
+
     uint16_t idx = gcc_get_array_index(message_id);
     GC_Message_Array_Entry *array_entry = &gconn->send_array[idx];
 
@@ -266,6 +305,11 @@ bool gcc_handle_ack(const Logger *log, const Memory *mem, GC_Connection *gconn, 
     }
 
     return true;
+}
+
+bool gcc_all_acked(const GC_Connection *gconn)
+{
+    return gconn->send_array_start == gcc_get_array_index(gconn->send_message_id);
 }
 
 bool gcc_ip_port_is_set(const GC_Connection *gconn)
@@ -338,6 +382,11 @@ static bool store_in_recv_array(const Logger *_Nonnull log, const Memory *_Nonnu
                                 GC_Connection *_Nonnull gconn, const uint8_t *_Nullable data,
                                 uint16_t length, uint8_t packet_type, uint64_t message_id)
 {
+    if (!ensure_array(mem, &gconn->recv_array)) {
+        LOGGER_ERROR(log, "Failed to allocate memory for receive array");
+        return false;
+    }
+
     const uint16_t idx = gcc_get_array_index(message_id);
     GC_Message_Array_Entry *ary_entry = &gconn->recv_array[idx];
 
@@ -357,6 +406,10 @@ static bool store_in_recv_array(const Logger *_Nonnull log, const Memory *_Nonnu
  */
 static uint16_t reassemble_packet(const Logger *_Nonnull log, const Memory *_Nonnull mem, GC_Connection *_Nullable gconn, uint8_t *_Nonnull *payload, uint64_t message_id)
 {
+    if (gconn->recv_array == nullptr) {
+        return 0;
+    }
+
     uint16_t end_idx = gcc_get_array_index(message_id - 1);
     uint16_t start_idx = end_idx;
     uint16_t packet_length = 0;
@@ -434,9 +487,6 @@ int gcc_handle_packet_fragment(const GC_Session *c, GC_Chat *chat, uint32_t peer
         return 1;
     }
 
-    uint8_t sender_pk[ENC_PUBLIC_KEY_SIZE];
-    memcpy(sender_pk, get_enc_key(&gconn->addr.public_key), ENC_PUBLIC_KEY_SIZE);
-
     uint8_t *payload = nullptr;
     const uint16_t processed_len = reassemble_packet(chat->log, chat->mem, gconn, &payload, message_id);
 
@@ -445,28 +495,15 @@ int gcc_handle_packet_fragment(const GC_Session *c, GC_Chat *chat, uint32_t peer
         return -1;
     }
 
-    if (!handle_gc_lossless_helper(c, chat, peer_number, payload + 1, processed_len - 1, payload[0], userdata)) {
-        mem_delete(chat->mem, payload);
-        return -1;
-    }
-
-    /* peer number can change from peer add operations in packet handlers */
-    peer_number = get_peer_number_of_enc_pk(chat, sender_pk, false);
-    GC_Connection *new_gconn = get_gc_connection(chat, peer_number);
-
-    if (new_gconn == nullptr) {
-        mem_delete(chat->mem, payload);
-        return 0;
-    }
-
-    gconn = new_gconn;
-
+    /* We can't handle a rejected packet again without its fragments. */
     gcc_set_recv_message_id(gconn, gconn->received_message_id + 1);
     gconn->last_chunk_id = 0;
 
+    const bool handled = handle_gc_lossless_helper(c, chat, peer_number, payload + 1, processed_len - 1, payload[0], userdata);
+
     mem_delete(chat->mem, payload);
 
-    return 0;
+    return handled ? 0 : -1;
 }
 
 int gcc_handle_received_message(const Logger *log, const Memory *mem, const Mono_Time *mono_time, GC_Connection *gconn,
@@ -495,6 +532,15 @@ int gcc_handle_received_message(const Logger *log, const Memory *mem, const Mono
         return 1;
     }
 
+    /* A copy may wait in the array from when this message came out of order. */
+    if (gconn->recv_array != nullptr) {
+        GC_Message_Array_Entry *const copy = &gconn->recv_array[gcc_get_array_index(message_id)];
+
+        if (!array_entry_is_empty(copy) && copy->message_id == message_id) {
+            clear_array_entry(mem, copy);
+        }
+    }
+
     gcc_set_recv_message_id(gconn, gconn->received_message_id + 1);
 
     return 2;
@@ -519,6 +565,7 @@ static bool process_recv_array_entry(const GC_Session *_Nonnull c, GC_Chat *_Non
     peer_number = get_peer_number_of_enc_pk(chat, sender_pk, false);
     gconn = get_gc_connection(chat, peer_number);
 
+    const uint64_t message_id = array_entry->message_id;
     clear_array_entry(chat->mem, array_entry);
 
     if (gconn == nullptr) {
@@ -526,11 +573,11 @@ static bool process_recv_array_entry(const GC_Session *_Nonnull c, GC_Chat *_Non
     }
 
     if (!ret) {
-        gc_send_message_ack(chat, gconn, array_entry->message_id, GR_ACK_REQ);
+        gc_send_message_ack(chat, gconn, message_id, GR_ACK_REQ);
         return false;
     }
 
-    gc_send_message_ack(chat, gconn, array_entry->message_id, GR_ACK_RECV);
+    gc_send_message_ack(chat, gconn, message_id, GR_ACK_RECV);
 
     gcc_set_recv_message_id(gconn, gconn->received_message_id + 1);
 
@@ -544,16 +591,32 @@ void gcc_check_recv_array(const GC_Session *c, GC_Chat *chat, GC_Connection *gco
         return;
     }
 
-    const uint16_t idx = (gconn->received_message_id + 1) % GCC_BUFFER_SIZE;
-    GC_Message_Array_Entry *const array_entry = &gconn->recv_array[idx];
-
-    if (!array_entry_is_empty(array_entry)) {
-        process_recv_array_entry(c, chat, gconn, peer_number, array_entry, userdata);
+    if (gconn->recv_array == nullptr) {
+        return;
     }
+
+    const uint64_t message_id = gconn->received_message_id + 1;
+    GC_Message_Array_Entry *const array_entry = &gconn->recv_array[gcc_get_array_index(message_id)];
+
+    if (array_entry_is_empty(array_entry)) {
+        return;
+    }
+
+    /* A message from a lap before, already handled. */
+    if (array_entry->message_id != message_id) {
+        clear_array_entry(chat->mem, array_entry);
+        return;
+    }
+
+    process_recv_array_entry(c, chat, gconn, peer_number, array_entry, userdata);
 }
 
 void gcc_resend_packets(const GC_Chat *chat, GC_Connection *gconn)
 {
+    if (gconn->send_array == nullptr) {
+        return;
+    }
+
     const uint64_t tm = mono_time_get(chat->mono_time);
     const uint16_t start = gconn->send_array_start;
     const uint16_t end = gconn->send_message_id % GCC_BUFFER_SIZE;
@@ -633,7 +696,7 @@ int gcc_encrypt_and_send_lossless_packet(const GC_Chat *chat, GC_Connection *gco
     }
 
     const int enc_len = group_packet_wrap(
-                            chat->log, chat->mem, chat->rng, chat->self_public_key.enc, gconn->session_shared_key, packet,
+                            chat->log, chat->mem, chat->rng, chat->self_public_key.enc, gconn->session_keys->shared_key, packet,
                             packet_size, data, length, message_id, packet_type, NET_PACKET_GC_LOSSLESS);
 
     if (enc_len < 0) {
@@ -653,9 +716,18 @@ int gcc_encrypt_and_send_lossless_packet(const GC_Chat *chat, GC_Connection *gco
     return 0;
 }
 
-void gcc_make_session_shared_key(GC_Connection *gconn, const uint8_t *sender_pk)
+bool gcc_make_session_shared_key(GC_Connection *gconn, const uint8_t *sender_pk)
 {
-    encrypt_precompute(sender_pk, gconn->session_secret_key, gconn->session_shared_key);
+    gconn->has_old_shared_key = false;
+    gconn->has_new_shared_key = false;
+
+    if (encrypt_precompute(sender_pk, gconn->session_keys->secret_key, gconn->session_keys->shared_key) != 0) {
+        return false;
+    }
+
+    memcpy(gconn->peer_session_public_key, sender_pk, ENC_PUBLIC_KEY_SIZE);
+    gconn->has_shared_key = true;
+    return true;
 }
 
 bool gcc_conn_is_direct(const Mono_Time *mono_time, const GC_Connection *gconn)
@@ -670,7 +742,7 @@ bool gcc_conn_should_try_direct(const Mono_Time *mono_time, const GC_Connection 
 
 bool gcc_direct_conn_is_possible(const GC_Chat *chat, const GC_Connection *gconn)
 {
-    return !net_family_is_unspec(gconn->addr.ip_port.ip.family) && !net_family_is_unspec(net_family(chat->net));
+    return gconn->addr.ip_port.ip.type != IP_TYPE_UNSPEC && net_ip_type(chat->net) != IP_TYPE_UNSPEC;
 }
 
 void gcc_mark_for_deletion(GC_Connection *gconn, TCP_Connections *tcp_conn, Group_Exit_Type type,
@@ -697,18 +769,15 @@ void gcc_mark_for_deletion(GC_Connection *gconn, TCP_Connections *tcp_conn, Grou
     }
 }
 
-void gcc_peer_cleanup(const Memory *mem, GC_Connection *gconn)
+void gcc_peer_cleanup(const Memory *mem, const Memory *secure_mem, GC_Connection *gconn)
 {
-    for (size_t i = 0; i < GCC_BUFFER_SIZE; ++i) {
-        mem_delete(mem, gconn->send_array[i].data);
-        mem_delete(mem, gconn->recv_array[i].data);
-    }
+    clear_array(mem, gconn->send_array);
+    clear_array(mem, gconn->recv_array);
 
     mem_delete(mem, gconn->recv_array);
     mem_delete(mem, gconn->send_array);
 
-    crypto_memunlock(gconn->session_secret_key, sizeof(gconn->session_secret_key));
-    crypto_memunlock(gconn->session_shared_key, sizeof(gconn->session_shared_key));
+    mem_delete(secure_mem, gconn->session_keys);
     crypto_memzero(gconn, sizeof(GC_Connection));
 }
 
@@ -718,6 +787,6 @@ void gcc_cleanup(const GC_Chat *chat)
         GC_Connection *gconn = get_gc_connection(chat, i);
         assert(gconn != nullptr);
 
-        gcc_peer_cleanup(chat->mem, gconn);
+        gcc_peer_cleanup(chat->mem, chat->secure_mem, gconn);
     }
 }

@@ -16,7 +16,7 @@
 #include "../toxcore/ccompat.h"
 #include "../toxcore/logger.h"
 #include "../toxcore/mono_time.h"
-#include "../toxcore/network.h"
+#include "../toxcore/net.h"
 #include "../toxcore/util.h"
 
 
@@ -55,7 +55,7 @@ static struct JitterBuffer *_Nullable jbuf_new(uint32_t capacity);
 static void jbuf_clear(struct JitterBuffer *_Nonnull q);
 static void jbuf_free(struct JitterBuffer *_Nullable q);
 static int jbuf_write(const Logger *_Nonnull log, struct JitterBuffer *_Nonnull q, struct RTPMessage *_Nonnull m);
-static struct RTPMessage *_Nullable jbuf_read(struct JitterBuffer *_Nonnull q, int32_t *_Nonnull success);
+static struct RTPMessage *_Nullable jbuf_read(struct JitterBuffer *_Nonnull q, int *_Nonnull success);
 static OpusEncoder *_Nullable create_audio_encoder(const Logger *_Nonnull log, uint32_t bit_rate, uint32_t sampling_rate,
         uint8_t channel_count);
 static bool reconfigure_audio_encoder(const Logger *_Nonnull log, OpusEncoder *_Nonnull *_Nonnull e, uint32_t new_br, uint32_t new_sr,
@@ -209,8 +209,7 @@ void ac_iterate(ACSession *ac)
 
             /* Pick up sampling rate from packet */
             uint32_t sampling_rate;
-            memcpy(&sampling_rate, msg_data, 4);
-            sampling_rate = net_ntohl(sampling_rate);
+            net_unpack_u32(msg_data, &sampling_rate);
 
             const int channels = opus_packet_get_nb_channels(msg_data + 4);
 
@@ -420,7 +419,7 @@ static int jbuf_write(const Logger *log, struct JitterBuffer *q, struct RTPMessa
     return 0;
 }
 
-static struct RTPMessage *jbuf_read(struct JitterBuffer *q, int32_t *success)
+static struct RTPMessage *jbuf_read(struct JitterBuffer *q, int *success)
 {
     if (q->top == q->bottom) {
         *success = 0;

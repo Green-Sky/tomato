@@ -39,6 +39,12 @@ typedef struct Net_Crypto_DHT_Funcs {
     nc_dht_get_self_secret_key_cb *_Nonnull get_self_secret_key;
 } Net_Crypto_DHT_Funcs;
 
+/** @brief Virtual function table for Net_Crypto_DHT. */
+typedef struct Net_Crypto_DHT {
+    const Net_Crypto_DHT_Funcs *_Nonnull funcs;
+    void *_Nonnull obj;
+} Net_Crypto_DHT;
+
 /*** Crypto payloads. */
 
 /*** Ranges. */
@@ -107,6 +113,14 @@ typedef enum Packet_Id {
 /** Max size of data in packets */
 #define MAX_CRYPTO_DATA_SIZE (MAX_CRYPTO_PACKET_SIZE - CRYPTO_DATA_PACKET_MIN_SIZE)
 
+#define COOKIE_DATA_LENGTH (CRYPTO_PUBLIC_KEY_SIZE * 2)
+#define COOKIE_CONTENTS_LENGTH (sizeof(uint64_t) + COOKIE_DATA_LENGTH)
+#define COOKIE_LENGTH (CRYPTO_NONCE_SIZE + COOKIE_CONTENTS_LENGTH + CRYPTO_MAC_SIZE)
+
+#define COOKIE_REQUEST_PLAIN_LENGTH (COOKIE_DATA_LENGTH + sizeof(uint64_t))
+#define COOKIE_REQUEST_LENGTH (1 + CRYPTO_PUBLIC_KEY_SIZE + CRYPTO_NONCE_SIZE + COOKIE_REQUEST_PLAIN_LENGTH + CRYPTO_MAC_SIZE)
+#define COOKIE_RESPONSE_LENGTH (1 + CRYPTO_NONCE_SIZE + COOKIE_LENGTH + sizeof(uint64_t) + CRYPTO_MAC_SIZE)
+
 /** Interval in ms between sending cookie request/handshake packets. */
 #define CRYPTO_SEND_PACKET_INTERVAL 1000
 
@@ -143,7 +157,7 @@ const uint8_t *_Nonnull nc_get_self_secret_key(const Net_Crypto *_Nonnull c);
 TCP_Connections *_Nonnull nc_get_tcp_c(const Net_Crypto *_Nonnull c);
 
 typedef struct New_Connection {
-    IP_Port source;
+    Destination source;
     uint8_t public_key[CRYPTO_PUBLIC_KEY_SIZE]; /* The real public key of the peer. */
     uint8_t dht_public_key[CRYPTO_PUBLIC_KEY_SIZE]; /* The dht public key of the peer. */
     uint8_t recv_nonce[CRYPTO_NONCE_SIZE]; /* Nonce of received packets. */
@@ -296,15 +310,15 @@ int add_tcp_relay_peer(Net_Crypto *_Nonnull c, int crypt_connection_id, const IP
  */
 int add_tcp_relay(Net_Crypto *_Nonnull c, const IP_Port *_Nonnull ip_port, const uint8_t *_Nonnull public_key);
 
-/** @brief Return a random TCP connection number for use in send_tcp_onion_request.
+/** @brief Put a random TCP connection number for use in send_tcp_onion_request in `number`.
  *
  * TODO(irungentoo): This number is just the index of an array that the elements can
  * change without warning.
  *
- * return TCP connection number on success.
- * return -1 on failure.
+ * return true on success.
+ * return false on failure.
  */
-int get_random_tcp_con_number(const Net_Crypto *_Nonnull c);
+bool get_random_tcp_con_number(const Net_Crypto *_Nonnull c, TCP_Connections_Number *_Nonnull number);
 
 /** @brief Put IP_Port of a random onion TCP connection in ip_port.
  *
@@ -318,7 +332,7 @@ bool get_random_tcp_conn_ip_port(const Net_Crypto *_Nonnull c, IP_Port *_Nonnull
  * return 0 on success.
  * return -1 on failure.
  */
-int send_tcp_onion_request(Net_Crypto *_Nonnull c, unsigned int tcp_connections_number, const uint8_t *_Nonnull data, uint16_t length);
+int send_tcp_onion_request(Net_Crypto *_Nonnull c, TCP_Connections_Number tcp_connections_number, const uint8_t *_Nonnull data, uint16_t length);
 
 /**
  * Send a forward request to the TCP relay with IP_Port tcp_forwarder,
@@ -333,7 +347,7 @@ int send_tcp_forward_request(const Logger *_Nonnull logger, Net_Crypto *_Nonnull
 
 /** @brief Copy a maximum of num random TCP relays we are connected to to tcp_relays.
  *
- * NOTE that the family of the copied ip ports will be set to TCP_INET or TCP_INET6.
+ * NOTE that the copied relays have `TRANSPORT_TCP` as their transport.
  *
  * return number of relays copied to tcp_relays on success.
  * return 0 on failure.
@@ -363,6 +377,14 @@ int crypto_kill(Net_Crypto *_Nonnull c, int crypt_connection_id);
  */
 bool crypto_connection_status(
     const Net_Crypto *_Nonnull c, int crypt_connection_id, bool *_Nonnull direct_connected, uint32_t *_Nullable online_tcp_relays);
+
+/** @brief Return the IP_Port that should be used to send packets to the other peer.
+ *
+ * @retval IP_Port with family 0 on failure.
+ * @return IP_Port on success.
+ */
+IP_Port crypto_connection_ip_port(const Net_Crypto *_Nonnull c, int crypt_connection_id);
+
 /** @brief Generate our public and private keys.
  * Only call this function the first time the program starts.
  */
@@ -384,7 +406,7 @@ void load_secret_key(Net_Crypto *_Nonnull c, const uint8_t *_Nonnull sk);
  * Sets all the global connection variables to their default values.
  */
 Net_Crypto *_Nullable new_net_crypto(const Logger *_Nonnull log, const Memory *_Nonnull mem, const Random *_Nonnull rng, const Network *_Nonnull ns, Mono_Time *_Nonnull mono_time,
-                                     Networking_Core *_Nonnull net, void *_Nonnull dht, const Net_Crypto_DHT_Funcs *_Nonnull dht_funcs,
+                                     Networking_Core *_Nonnull net, const Net_Crypto_DHT *_Nonnull dht,
                                      const TCP_Proxy_Info *_Nonnull proxy_info, Net_Profile *_Nonnull tcp_np);
 
 /** return the optimal interval in ms for running do_net_crypto. */

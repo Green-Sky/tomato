@@ -95,7 +95,7 @@ typedef struct Moderation {
     // copies from parent/sibling chat/shared state objects
     uint8_t     founder_public_sig_key[CRYPTO_PUBLIC_KEY_SIZE];
     uint8_t     self_public_sig_key[SIG_PUBLIC_KEY_SIZE];
-    uint8_t     self_secret_sig_key[SIG_SECRET_KEY_SIZE];
+    const uint8_t *_Nonnull self_secret_sig_key;
     uint32_t    shared_state_version;
 } Moderation;
 
@@ -213,6 +213,12 @@ uint16_t sanctions_creds_unpack(Mod_Sanction_Creds *_Nonnull creds, const uint8_
  * Returns true on success.
  */
 bool sanctions_list_make_creds(Moderation *_Nonnull moderation);
+
+/** @brief Check that the founder and moderators set and signed our whole sanctions list.
+ *
+ * The list no longer counts when one of its signers loses that role.
+ */
+bool sanctions_list_signed_by_mods(const Moderation *_Nonnull moderation);
 
 /** @brief Validates all sanctions list entries as well as the list itself.
  *

@@ -125,6 +125,8 @@ libtoxcore_la_SOURCES = ../third_party/cmp/cmp.c \
                         ../toxcore/os_network.h \
                         ../toxcore/os_random.c \
                         ../toxcore/os_random.h \
+                        ../toxcore/os_secure_memory.c \
+                        ../toxcore/os_secure_memory.h \
                         ../toxcore/ping_array.c \
                         ../toxcore/ping_array.h \
                         ../toxcore/ping.c \
@@ -153,6 +155,7 @@ libtoxcore_la_SOURCES = ../third_party/cmp/cmp.c \
                         ../toxcore/tox_dispatch.h \
                         ../toxcore/tox_event.c \
                         ../toxcore/tox_event.h \
+                        ../toxcore/tox_event_struct.h \
                         ../toxcore/tox_events.c \
                         ../toxcore/tox_events.h \
                         ../toxcore/tox_log_level.c \
