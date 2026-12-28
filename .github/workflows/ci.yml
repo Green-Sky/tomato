@@ -149,7 +149,6 @@ jobs:
         -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=${{steps.setup_ndk.outputs.ndk-path}}/build/cmake/android.toolchain.cmake
         -DCMAKE_FIND_PACKAGE_PREFER_CONFIG=OFF
         -DSDL_ANDROID_JAR=ON
-        -DSDLIMAGE_JPG_SHARED=OFF -DSDLIMAGE_PNG_SHARED=OFF
         -DTOMATO_MAIN_SO=ON
 
     - name: Build (tomato)
@@ -244,7 +243,6 @@ jobs:
         -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-static
         -DTOMATO_DEP_LIBWEBP_USE_SYSTEM=ON
         -DCMAKE_FIND_PACKAGE_PREFER_CONFIG=OFF
-        -DSDLIMAGE_DEPS_SHARED=OFF -DSDLIMAGE_JXL=OFF -DSDLIMAGE_AVIF=OFF
         -DPKG_CONFIG_EXECUTABLE=C:/vcpkg/installed/x64-windows/tools/pkgconf/pkgconf.exe
 
     - name: Build

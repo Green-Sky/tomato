@@ -3,7 +3,6 @@
 #include "./image_loader_sdl_bmp.hpp"
 #include "./image_loader_qoi.hpp"
 #include "./image_loader_webp.hpp"
-#include "./image_loader_sdl_image.hpp"
 
 #include <solanaceae/contact/contact_store_i.hpp>
 #include <solanaceae/contact/components.hpp>
@@ -100,7 +99,6 @@ ToxAvatarLoader::ToxAvatarLoader(ContactStore4I& cs, ObjectStore2& os) : _cs(cs)
 	_image_loaders.push_back(std::make_unique<ImageLoaderQOI>());
 	_image_loaders.push_back(std::make_unique<ImageLoaderSDLBMP>());
 	_image_loaders.push_back(std::make_unique<ImageLoaderWebP>());
-	_image_loaders.push_back(std::make_unique<ImageLoaderSDLImage>());
 }
 
 static float getHue_6bytes(const uint8_t* data) {

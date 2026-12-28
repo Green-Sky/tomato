@@ -51,8 +51,6 @@ target_sources(tomato PUBLIC
 	./image_loader_webp.cpp
 	./image_loader_qoi.hpp
 	./image_loader_qoi.cpp
-	./image_loader_sdl_image.hpp
-	./image_loader_sdl_image.cpp
 	./image_scaler.hpp
 	./image_scaler.cpp
 
@@ -225,7 +223,6 @@ target_link_libraries(tomato PUBLIC
 	WebP::libwebpmux # the f why (needed for anim encode)
 	qoi
 	qoirdo
-	SDL3_image::SDL3_image
 )
 
 set_target_properties(tomato PROPERTIES POSITION_INDEPENDENT_CODE ON)

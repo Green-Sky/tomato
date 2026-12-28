@@ -18,10 +18,6 @@
       url = "github:libsdl-org/SDL/4efb4a0d95e8187a77f2574d197e6843e483c5bf"; # keep in sync with cmake
       flake = false;
     };
-    sdl3_image = {
-      url = "github:libsdl-org/SDL_image/f661fa1ad24ab1b81e43662532f9a6a9fcf67ea6";
-      flake = false;
-    };
     imgui = {
       url = "github:Green-Sky/imgui/0271607fb36fcc3cba9614e326118dbad71ac666";
       flake = false;

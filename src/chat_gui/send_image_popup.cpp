@@ -4,7 +4,6 @@
 #include "../image_loader_stb.hpp"
 #include "../image_loader_webp.hpp"
 #include "../image_loader_qoi.hpp"
-#include "../image_loader_sdl_image.hpp"
 
 #include <solanaceae/util/time.hpp>
 
@@ -21,7 +20,6 @@ SendImagePopup::SendImagePopup(TextureUploaderI& tu, Theme& theme) : _tu(tu), _t
 	_image_loaders.push_back(std::make_unique<ImageLoaderQOI>());
 	_image_loaders.push_back(std::make_unique<ImageLoaderSDLBMP>());
 	_image_loaders.push_back(std::make_unique<ImageLoaderWebP>());
-	_image_loaders.push_back(std::make_unique<ImageLoaderSDLImage>());
 }
 
 void SendImagePopup::reset(void) {
