@@ -173,17 +173,17 @@
     "sdl3": {
       "flake": false,
       "locked": {
-        "lastModified": 1790973383,
-        "narHash": "sha256-3dP4FJ5OvZI6UPykJpE3hTH6kdW+Nn7gUSf3yiPCobo=",
+        "lastModified": 1796084817,
+        "narHash": "sha256-v7vWXKpKV8m0hH7bZOZbFU2YA7Z9meNLlZVTI7Isyho=",
         "owner": "libsdl-org",
         "repo": "SDL",
-        "rev": "829a65d769d935c4852f8159e964312c0957260a",
+        "rev": "4efb4a0d95e8187a77f2574d197e6843e483c5bf",
         "type": "github"
       },
       "original": {
         "owner": "libsdl-org",
         "repo": "SDL",
-        "rev": "829a65d769d935c4852f8159e964312c0957260a",
+        "rev": "4efb4a0d95e8187a77f2574d197e6843e483c5bf",
         "type": "github"
       }
     },

@@ -15,7 +15,7 @@
       flake = false;
     };
     sdl3 = {
-      url = "github:libsdl-org/SDL/829a65d769d935c4852f8159e964312c0957260a"; # keep in sync with cmake
+      url = "github:libsdl-org/SDL/4efb4a0d95e8187a77f2574d197e6843e483c5bf"; # keep in sync with cmake
       flake = false;
     };
     sdl3_image = {
