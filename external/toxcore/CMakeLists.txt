@@ -34,6 +34,11 @@ configure_file(
 	@ONLY
 )
 configure_file(
+	./c-toxcore/toxcore/tox_event.h
+	${CMAKE_CURRENT_BINARY_DIR}/include/tox/tox_event.h
+	@ONLY
+)
+configure_file(
 	./c-toxcore/toxcore/tox_events.h
 	${CMAKE_CURRENT_BINARY_DIR}/include/tox/tox_events.h
 	@ONLY
