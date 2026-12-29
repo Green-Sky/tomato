@@ -4,6 +4,7 @@
 #include "../image_loader_stb.hpp"
 #include "../image_loader_webp.hpp"
 #include "../image_loader_qoi.hpp"
+#include "../image_loader_jpeg.hpp"
 
 #include <solanaceae/util/time.hpp>
 
@@ -20,6 +21,7 @@ SendImagePopup::SendImagePopup(TextureUploaderI& tu, Theme& theme) : _tu(tu), _t
 	_image_loaders.push_back(std::make_unique<ImageLoaderQOI>());
 	_image_loaders.push_back(std::make_unique<ImageLoaderSDLBMP>());
 	_image_loaders.push_back(std::make_unique<ImageLoaderWebP>());
+	_image_loaders.push_back(std::make_unique<ImageLoaderJpeg>());
 }
 
 void SendImagePopup::reset(void) {
@@ -589,7 +591,7 @@ void SendImagePopup::render(float time_delta) {
 					_on_send(new_data, ".webp");
 				}
 			} else if (current_compressor == 2) {
-				new_data = ImageEncoderSTBJpeg{}.encodeToMemoryRGBA(tmp_img, {{"quality", quality}});
+				new_data = ImageEncoderJpeg{}.encodeToMemoryRGBA(tmp_img, {{"quality", quality}});
 				if (!new_data.empty()) {
 					_on_send(new_data, ".jpg");
 				}

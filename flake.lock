@@ -166,8 +166,7 @@
         "nixpkgs": "nixpkgs_2",
         "nlohmann-json": "nlohmann-json",
         "plutosvg": "plutosvg",
-        "sdl3": "sdl3",
-        "sdl3_image": "sdl3_image"
+        "sdl3": "sdl3"
       }
     },
     "sdl3": {
@@ -184,23 +183,6 @@
         "owner": "libsdl-org",
         "repo": "SDL",
         "rev": "4efb4a0d95e8187a77f2574d197e6843e483c5bf",
-        "type": "github"
-      }
-    },
-    "sdl3_image": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1788307931,
-        "narHash": "sha256-J2rg2DBcZt47lgivPhRJzeKgrYF6gOCZ0Ep2C9GndGg=",
-        "owner": "libsdl-org",
-        "repo": "SDL_image",
-        "rev": "f661fa1ad24ab1b81e43662532f9a6a9fcf67ea6",
-        "type": "github"
-      },
-      "original": {
-        "owner": "libsdl-org",
-        "repo": "SDL_image",
-        "rev": "f661fa1ad24ab1b81e43662532f9a6a9fcf67ea6",
         "type": "github"
       }
     },

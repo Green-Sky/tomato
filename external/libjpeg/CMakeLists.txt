@@ -41,25 +41,53 @@ if (NOT TARGET JPEG::JPEG)
 
 	set(libjpeg_BUILD_DIR "${CMAKE_CURRENT_BINARY_DIR}/libjpeg-build")
 	set(libjpeg_INSTALL_DIR "${CMAKE_CURRENT_BINARY_DIR}/libjpeg-install")
+	set(libjpeg_INSTALL_LIBDIR "lib")
+	set(libjpeg_LIBRARY
+		"${libjpeg_INSTALL_DIR}/${libjpeg_INSTALL_LIBDIR}/${CMAKE_STATIC_LIBRARY_PREFIX}jpeg${CMAKE_STATIC_LIBRARY_SUFFIX}"
+	)
+
+	set(libjpeg_EXTERNAL_ARGS
+		"-DCMAKE_INSTALL_PREFIX=${libjpeg_INSTALL_DIR}"
+		"-DCMAKE_INSTALL_LIBDIR=${libjpeg_INSTALL_LIBDIR}"
+		-DENABLE_SHARED=OFF
+		-DENABLE_STATIC=ON
+		-DWITH_TOOLS=OFF
+		-DWITH_TESTS=OFF
+		-DWITH_TURBOJPEG=OFF #hmmm
+	)
+
+	# forward toolchain
+	if (CMAKE_TOOLCHAIN_FILE)
+		get_filename_component(libjpeg_TOOLCHAIN_FILE "${CMAKE_TOOLCHAIN_FILE}" ABSOLUTE)
+		list(APPEND libjpeg_EXTERNAL_ARGS "-DCMAKE_TOOLCHAIN_FILE=${libjpeg_TOOLCHAIN_FILE}")
+	endif()
+
+	# forward other env stuff
+	foreach (var IN ITEMS
+		VCPKG_TARGET_TRIPLET
+		VCPKG_CHAINLOAD_TOOLCHAIN_FILE
+		ANDROID
+		ANDROID_PLATFORM
+		ANDROID_ABI
+		CMAKE_BUILD_TYPE
+		CMAKE_MSVC_RUNTIME_LIBRARY)
+		if (DEFINED ${var})
+			list(APPEND libjpeg_EXTERNAL_ARGS "-D${var}=${${var}}")
+		endif()
+	endforeach()
 
 	add_custom_target(libjpeg_external
 		COMMAND "${CMAKE_COMMAND}"
 			-S "${libjpeg_SOURCE_DIR}"
 			-B "${libjpeg_BUILD_DIR}"
-			"-DCMAKE_INSTALL_PREFIX=${libjpeg_INSTALL_DIR}"
-			-DCMAKE_INSTALL_LIBDIR=lib
-			-DENABLE_SHARED=OFF
-			-DENABLE_STATIC=ON
-			-DWITH_TOOLS=OFF
-			-DWITH_TESTS=OFF
-			-DWITH_TURBOJPEG=OFF
+			${libjpeg_EXTERNAL_ARGS}
 
 		COMMAND "${CMAKE_COMMAND}"
 			--build "${libjpeg_BUILD_DIR}"
+			--config "${CMAKE_BUILD_TYPE}"
 			--target install
 
-		BYPRODUCTS "${libjpeg_INSTALL_DIR}/lib/libjpeg.a"
-		COMMENT "Building libjpeg-turbo externally"
+		BYPRODUCTS "${libjpeg_LIBRARY}"
 		VERBATIM
 	)
 
@@ -67,7 +95,7 @@ if (NOT TARGET JPEG::JPEG)
 
 	add_library(JPEG::JPEG STATIC IMPORTED GLOBAL)
 	set_target_properties(JPEG::JPEG PROPERTIES
-		IMPORTED_LOCATION "${libjpeg_INSTALL_DIR}/lib/libjpeg.a"
+		IMPORTED_LOCATION "${libjpeg_LIBRARY}"
 		INTERFACE_INCLUDE_DIRECTORIES "${libjpeg_INSTALL_DIR}/include"
 	)
 

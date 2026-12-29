@@ -32,7 +32,7 @@
     };
   };
 
-  outputs = { self, nixpkgs, flake-utils, nix2flatpak, nlohmann-json, sdl3, sdl3_image, imgui, plutosvg, implot }:
+  outputs = { self, nixpkgs, flake-utils, nix2flatpak, nlohmann-json, sdl3, imgui, plutosvg, implot }:
     flake-utils.lib.eachDefaultSystem (system:
     let
       pkgs = import nixpkgs { inherit system; };
@@ -84,13 +84,6 @@
           pulseaudio
 
           libayatana-appindicator
-
-          # sdl3_image:
-          libpng
-          libjpeg
-          libjxl
-          libavif
-          #libwebp # still using our own loader (probably will keep)
         ];
 
         buildInputs = with pkgs; [
@@ -103,6 +96,8 @@
           zstd
 
           libwebp
+          libpng
+          libjpeg
 
           freetype
         ] ++ self.packages.${system}.default.dlopenBuildInputs;
@@ -120,10 +115,9 @@
 
           "-DFETCHCONTENT_SOURCE_DIR_JSON=${nlohmann-json}" # we care about the version
           "-DTOMATO_DEP_LIBWEBP_USE_SYSTEM=ON"
+          "-DTOMATO_DEP_LIBJPEG_USE_SYSTEM=ON"
           # TODO: use package instead
           "-DFETCHCONTENT_SOURCE_DIR_SDL3=${sdl3}"
-          "-DFETCHCONTENT_SOURCE_DIR_SDL3_IMAGE=${sdl3_image}"
-          "-DSDLIMAGE_JXL=ON"
           "-DFETCHCONTENT_SOURCE_DIR_IMGUI=${imgui}" # specific version
           "-DFETCHCONTENT_SOURCE_DIR_PLUTOSVG=${plutosvg}" # not in pkgs
           "-DFETCHCONTENT_SOURCE_DIR_IMPLOT=${implot}" # could use pkgs.implot.src for outdated version
