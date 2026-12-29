@@ -139,12 +139,6 @@ std::vector<uint8_t> ImageEncoderQOI::encodeToMemoryRGBA(const ImageResult& inpu
 		return {};
 	}
 
-	// TODO: look into RDO (eg https://github.com/richgel999/rdopng)
-	//int png_compression_level = 8;
-	//if (extra_options.count("png_compression_level")) {
-		//png_compression_level = extra_options.at("png_compression_level");
-	//}
-
 	bool lossless = true;
 	int quality = 90;
 	if (extra_options.count("quality")) {

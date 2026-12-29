@@ -76,7 +76,6 @@ std::vector<uint8_t> ImageEncoderSTBPNG::encodeToMemoryRGBA(const ImageResult& i
 
 	if (input_image.frames.size() > 1) {
 		std::cerr << "IESTBPNG warning: image with animation, only first frame will be encoded!\n";
-		return {};
 	}
 
 	int png_compression_level = 8;
@@ -113,7 +112,6 @@ std::vector<uint8_t> ImageEncoderSTBJpeg::encodeToMemoryRGBA(const ImageResult& 
 
 	if (input_image.frames.size() > 1) {
 		std::cerr << "IESTBJpeg warning: image with animation, only first frame will be encoded!\n";
-		return {};
 	}
 
 	// setup options
