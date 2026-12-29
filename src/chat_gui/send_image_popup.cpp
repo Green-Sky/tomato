@@ -22,6 +22,8 @@ SendImagePopup::SendImagePopup(TextureUploaderI& tu, Theme& theme) : _tu(tu), _t
 	_image_loaders.push_back(std::make_unique<ImageLoaderSDLBMP>());
 	_image_loaders.push_back(std::make_unique<ImageLoaderWebP>());
 	_image_loaders.push_back(std::make_unique<ImageLoaderJpeg>());
+	// least secure fallback for gif
+	_image_loaders.push_back(std::make_unique<ImageLoaderSTB>());
 }
 
 void SendImagePopup::reset(void) {
