@@ -35,7 +35,6 @@ ImageLoaderPNG::ImageInfo ImageLoaderPNG::loadInfoFromMemory(const uint8_t* data
 ImageLoaderPNG::ImageResult ImageLoaderPNG::loadFromMemoryRGBA(const uint8_t* data, uint64_t data_size) {
 	png_image image{};
 	image.version = PNG_IMAGE_VERSION;
-	image.format = PNG_FORMAT_RGBA;
 
 	if (!png_image_begin_read_from_memory(&image, data, data_size)) {
 		std::cerr << "IL_PNG error: " << image.message << "\n";
@@ -54,6 +53,8 @@ ImageLoaderPNG::ImageResult ImageLoaderPNG::loadFromMemoryRGBA(const uint8_t* da
 		png_image_free(&image);
 		return {};
 	}
+
+	image.format = PNG_FORMAT_RGBA;
 
 	ImageResult res;
 	auto& new_frame = res.frames.emplace_back();
