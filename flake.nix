@@ -116,6 +116,7 @@
           "-DFETCHCONTENT_SOURCE_DIR_JSON=${nlohmann-json}" # we care about the version
           "-DTOMATO_DEP_LIBWEBP_USE_SYSTEM=ON"
           "-DTOMATO_DEP_LIBJPEG_USE_SYSTEM=ON"
+          "-DTOMATO_DEP_LIBPNG_USE_SYSTEM=ON"
           # TODO: use package instead
           "-DFETCHCONTENT_SOURCE_DIR_SDL3=${sdl3}"
           "-DFETCHCONTENT_SOURCE_DIR_IMGUI=${imgui}" # specific version
