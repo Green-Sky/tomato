@@ -54,7 +54,7 @@ ToxAvatarManager::ToxAvatarManager(
 
 	// TODO: instead listen for new contacts, and attach
 	{ // scan tox contacts for cached avatars
-		// old sts says pubkey.png
+		// old sts says pubkey.png, but we prefer pubkey.qoi now
 
 #if 0
 		_cs.registry().view<Contact::Components::ToxFriendPersistent>().each([this](auto c, const Contact::Components::ToxFriendPersistent& tox_pers) {
@@ -153,7 +153,7 @@ void ToxAvatarManager::addAvatarFileToContact(const Contact4 c, const ToxKey& ke
 
 	_os.throwEventConstruct(o);
 
-	// avatar file "png" exists
+	// avatar file exists
 	//_cs.registry().emplace_or_replace<Contact::Components::AvatarFile>(c, file_path);
 	_cs.registry().emplace_or_replace<Contact::Components::AvatarObj>(c, o);
 	_cs.registry().emplace_or_replace<Contact::Components::TagAvatarInvalidate>(c);
