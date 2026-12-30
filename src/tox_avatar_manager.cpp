@@ -100,19 +100,27 @@ void ToxAvatarManager::iterate(void) {
 
 std::string ToxAvatarManager::getAvatarPath(const ToxKey& key) const {
 	const std::string_view avatar_save_path {_conf.get_string("ToxAvatarManager", "save_path").value()};
-	const auto file_path = std::filesystem::path(avatar_save_path) / getAvatarFileName(key);
+	const auto file_path = std::filesystem::path(avatar_save_path) / getAvatarFileNameBase(key);
 	const auto file_path_u8 = file_path.generic_u8string();
 	return {file_path_u8.cbegin(), file_path_u8.cend()};
 }
 
-std::string ToxAvatarManager::getAvatarFileName(const ToxKey& key) const {
-	const auto pub_key_string = bin2hex({key.data.cbegin(), key.data.cend()});
-	return pub_key_string + ".png"; // TODO: remove png?
+std::string ToxAvatarManager::getAvatarFileNameBase(const ToxKey& key) const {
+	return bin2hex({key.data.cbegin(), key.data.cend()});
 }
 
 void ToxAvatarManager::addAvatarFileToContact(const Contact4 c, const ToxKey& key) {
-	const auto file_path = getAvatarPath(key);
-	if (!std::filesystem::is_regular_file(file_path)) {
+	const auto file_path_base = getAvatarPath(key);
+	auto file_path = file_path_base;
+	std::string file_ext;
+	if (std::filesystem::is_regular_file(file_path + ".qoi")) {
+		file_path += ".qoi";
+		file_ext = ".qoi";
+	} else if (std::filesystem::is_regular_file(file_path + ".png")) {
+		// legacy fallback
+		file_path += ".png";
+		file_ext = ".png";
+	} else {
 		return;
 	}
 
@@ -125,7 +133,7 @@ void ToxAvatarManager::addAvatarFileToContact(const Contact4 c, const ToxKey& ke
 
 	// for file size
 	o.emplace_or_replace<ObjComp::F::SingleInfo>(
-		getAvatarFileName(key),
+		getAvatarFileNameBase(key) + file_ext,
 		std::filesystem::file_size(file_path)
 	);
 

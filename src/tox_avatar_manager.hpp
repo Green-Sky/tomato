@@ -42,8 +42,11 @@ class ToxAvatarManager : public ObjectStoreEventI {
 
 	protected:
 		// TODO: become backend and work in objects instead
+
+		// without file endings
 		std::string getAvatarPath(const ToxKey& key) const;
-		std::string getAvatarFileName(const ToxKey& key) const;
+		std::string getAvatarFileNameBase(const ToxKey& key) const;
+
 		void addAvatarFileToContact(const Contact4 c, const ToxKey& key);
 		void clearAvatarFromContact(const Contact4 c);
 		void checkObj(ObjectHandle o);
