@@ -5,6 +5,7 @@
 #include "../image_loader_webp.hpp"
 #include "../image_loader_qoi.hpp"
 #include "../image_loader_jpeg.hpp"
+#include "../image_loader_png.hpp"
 
 #include <solanaceae/util/time.hpp>
 
@@ -22,6 +23,7 @@ SendImagePopup::SendImagePopup(TextureUploaderI& tu, Theme& theme) : _tu(tu), _t
 	_image_loaders.push_back(std::make_unique<ImageLoaderSDLBMP>());
 	_image_loaders.push_back(std::make_unique<ImageLoaderWebP>());
 	_image_loaders.push_back(std::make_unique<ImageLoaderJpeg>());
+	_image_loaders.push_back(std::make_unique<ImageLoaderPNG>());
 	// least secure fallback for gif
 	_image_loaders.push_back(std::make_unique<ImageLoaderSTB>());
 }

@@ -27,6 +27,7 @@ add_subdirectory(./libwebp)
 add_subdirectory(./qoi)
 add_subdirectory(./libqoirdo)
 add_subdirectory(./libjpeg)
+add_subdirectory(./libpng)
 
 if (TOMATO_BREAKPAD)
 	add_subdirectory(./breakpad)

@@ -4,6 +4,7 @@
 #include "./image_loader_sdl_bmp.hpp"
 #include "./image_loader_qoi.hpp"
 #include "./image_loader_jpeg.hpp"
+#include "./image_loader_png.hpp"
 
 #include <solanaceae/message3/components.hpp>
 
@@ -128,6 +129,7 @@ MediaMetaInfoLoader::MediaMetaInfoLoader(RegistryMessageModelI& rmm) : _rmm(rmm)
 	_image_loaders.push_back(std::make_unique<ImageLoaderSDLBMP>());
 	_image_loaders.push_back(std::make_unique<ImageLoaderWebP>());
 	_image_loaders.push_back(std::make_unique<ImageLoaderJpeg>());
+	_image_loaders.push_back(std::make_unique<ImageLoaderPNG>());
 
 	_rmm_sr
 		.subscribe(RegistryMessageModel_Event::message_construct)

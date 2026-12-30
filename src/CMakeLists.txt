@@ -53,6 +53,8 @@ target_sources(tomato PUBLIC
 	./image_loader_qoi.cpp
 	./image_loader_jpeg.hpp
 	./image_loader_jpeg.cpp
+	./image_loader_png.hpp
+	./image_loader_png.cpp
 	./image_scaler.hpp
 	./image_scaler.cpp
 
@@ -226,6 +228,7 @@ target_link_libraries(tomato PUBLIC
 	qoi
 	qoirdo
 	JPEG::JPEG
+	PNG::PNG
 )
 
 set_target_properties(tomato PROPERTIES POSITION_INDEPENDENT_CODE ON)
