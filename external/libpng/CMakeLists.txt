@@ -34,6 +34,7 @@ if (NOT TARGET PNG::PNG)
 	FetchContent_Declare(libpng
 		GIT_REPOSITORY https://github.com/pnggroup/libpng
 		GIT_TAG v1.6.59 # latest 29-12-2026
+		GIT_SHALLOW TRUE
 	)
 	FetchContent_MakeAvailable(libpng)
 
