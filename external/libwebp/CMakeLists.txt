@@ -63,7 +63,8 @@ if (NOT TARGET WebP::libwebpmux)
 
 	FetchContent_Declare(libwebp
 		GIT_REPOSITORY https://github.com/webmproject/libwebp
-		GIT_TAG v1.6.0
+		#GIT_TAG v1.6.0
+		GIT_TAG 0dc5f3db818be0fac7772928aa16eff928b07c8b # latest master 30-12-2026
 		FIND_PACKAGE_ARGS
 	)
 	FetchContent_MakeAvailable(libwebp)
