@@ -450,16 +450,25 @@ int pack_gc_saved_peers(const GC_Chat *chat, uint8_t *data, uint16_t length, uin
             }
         }
 
-        if (ipport_isset(&saved_peer->tcp_relay.ip_port)) {
-            if (packed_len > length) {
-                return -1;
-            }
+        if (packed_len > length) {
+            return -1;
+        }
 
-            packed_tcp_len = pack_nodes(chat->log, data + packed_len, length - packed_len, &saved_peer->tcp_relay, 1);
+        // Always write a relay, because otherwise the public key could be mistaken for one.
+        Node_format tcp_relay = saved_peer->tcp_relay;
 
-            if (packed_tcp_len > 0) {
-                packed_len += packed_tcp_len;
-            }
+        if (!ipport_isset(&tcp_relay.ip_port)) {
+            tcp_relay = (Node_format) {
+                0
+            };
+            tcp_relay.transport = TRANSPORT_TCP;
+            tcp_relay.ip_port.ip.type = IP_TYPE_V4;
+        }
+
+        packed_tcp_len = pack_nodes(chat->log, data + packed_len, length - packed_len, &tcp_relay, 1);
+
+        if (packed_tcp_len > 0) {
+            packed_len += packed_tcp_len;
         }
 
         if (packed_len + ENC_PUBLIC_KEY_SIZE > length) {
@@ -552,6 +561,19 @@ static bool validate_password(const GC_Chat *_Nonnull chat, const uint8_t *_Nonn
     }
 
     return memcmp(chat->shared_state.password, password, length) == 0;
+}
+
+/** Returns true if `data` starts with the length and bytes of the current group password. */
+static bool unpack_validate_password(const GC_Chat *_Nonnull chat, const uint8_t *_Nullable data, uint16_t length)
+{
+    if (data == nullptr || length < sizeof(uint16_t) + MAX_GC_PASSWORD_SIZE) {
+        return false;
+    }
+
+    uint16_t password_length;
+    net_unpack_u16(data, &password_length);
+
+    return validate_password(chat, data + sizeof(uint16_t), password_length);
 }
 
 /** @brief Returns the chat object that contains a peer with a public key equal to `id`.
@@ -968,6 +990,11 @@ static bool peer_is_observer(const GC_Chat *_Nonnull chat, uint32_t peer_number)
     return sanctions_list_is_observer(&chat->moderation, get_enc_key(&gconn->addr.public_key));
 }
 
+static bool gconn_is_founder(const GC_Chat *_Nonnull chat, const GC_Connection *_Nonnull gconn)
+{
+    return pk_equal(chat->shared_state.founder_public_key.enc, gconn->addr.public_key.enc);
+}
+
 /** Returns true if peer designated by `peer_number` is the group founder. */
 static bool peer_is_founder(const GC_Chat *_Nonnull chat, uint32_t peer_number)
 {
@@ -978,7 +1005,7 @@ static bool peer_is_founder(const GC_Chat *_Nonnull chat, uint32_t peer_number)
         return false;
     }
 
-    return memcmp(chat->shared_state.founder_public_key.enc, gconn->addr.public_key.enc, ENC_PUBLIC_KEY_SIZE) == 0;
+    return gconn_is_founder(chat, gconn);
 }
 
 /** Returns true if peer designated by `peer_number` is in the moderator list. */
@@ -1778,6 +1805,7 @@ static bool send_gc_known_peer_exchange(const GC_Chat *_Nonnull chat, const uint
     }
 
     gconn->pending_handshake_type = HS_PEER_INFO_EXCHANGE;
+    gconn->needs_password = false;
 
     return send_gc_peer_exchange(chat, gconn);
 }
@@ -2173,16 +2201,7 @@ static int handle_gc_sync_request(GC_Chat *_Nonnull chat, uint32_t peer_number, 
     net_unpack_u16(data, &sync_flags);
 
     if (chat_is_password_protected(chat)) {
-        if (length < (sizeof(uint16_t) * 2) + MAX_GC_PASSWORD_SIZE) {
-            return -2;
-        }
-
-        uint16_t password_length;
-        net_unpack_u16(data + sizeof(uint16_t), &password_length);
-
-        const uint8_t *password = data + (sizeof(uint16_t) * 2);
-
-        if (!validate_password(chat, password, password_length)) {
+        if (!unpack_validate_password(chat, data + sizeof(uint16_t), length - sizeof(uint16_t))) {
             LOGGER_DEBUG(chat->log, "Invalid password");
             return -2;
         }
@@ -2285,15 +2304,31 @@ static bool send_gc_invite_request(const GC_Chat *_Nonnull chat, GC_Connection *
         return send_lossless_group_packet(chat, gconn, nullptr, 0, GP_INVITE_REQUEST);
     }
 
-    uint8_t data[sizeof(uint16_t) + MAX_GC_PASSWORD_SIZE];
+    uint8_t data[sizeof(uint16_t) + MAX_GC_PASSWORD_SIZE] = {0};
 
     net_pack_u16(data, chat->shared_state.password_length);
-    uint16_t length = sizeof(uint16_t);
+    memcpy(data + sizeof(uint16_t), chat->shared_state.password, MAX_GC_PASSWORD_SIZE);
 
-    memcpy(data + length, chat->shared_state.password, MAX_GC_PASSWORD_SIZE);
-    length += MAX_GC_PASSWORD_SIZE;
+    return send_lossless_group_packet(chat, gconn, data, sizeof(data), GP_INVITE_REQUEST);
+}
 
-    return send_lossless_group_packet(chat, gconn, data, length, GP_INVITE_REQUEST);
+/** @brief Sends the invite request that we held back until the peer sent the group password.
+ *
+ * Return true on success, or if we didn't hold back a request.
+ */
+static bool send_gc_held_back_invite_request(const GC_Chat *_Nonnull chat, GC_Connection *_Nonnull gconn)
+{
+    if (!gconn->needs_password) {
+        return true;
+    }
+
+    if (!send_gc_invite_request(chat, gconn)) {
+        return false;
+    }
+
+    gconn->needs_password = false;
+
+    return true;
 }
 
 static bool send_gc_invite_response(const GC_Chat *_Nonnull chat, GC_Connection *_Nonnull gconn)
@@ -2308,6 +2343,11 @@ static bool send_gc_invite_response(const GC_Chat *_Nonnull chat, GC_Connection 
  */
 static int handle_gc_invite_response(GC_Chat *_Nonnull chat, GC_Connection *_Nonnull gconn)
 {
+    if (gconn->needs_password) {
+        LOGGER_DEBUG(chat->log, "Ignoring invite response we didn't request");
+        return 0;
+    }
+
     // After a restart, the peer doesn't know us any more.
     gconn->needs_peer_exchange = true;
 
@@ -2326,8 +2366,8 @@ static int handle_gc_invite_response(GC_Chat *_Nonnull chat, GC_Connection *_Non
  * Return 0 if packet is handled correctly.
  * Return -1 if packet has invalid size.
  */
-static int handle_gc_invite_response_reject(const GC_Session *_Nonnull c, GC_Chat *_Nonnull chat, const uint8_t *_Nonnull data, uint16_t length,
-        void *_Nullable userdata)
+static int handle_gc_invite_response_reject(const GC_Session *_Nonnull c, GC_Chat *_Nonnull chat,
+        const GC_Connection *_Nonnull gconn, const uint8_t *_Nonnull data, uint16_t length, void *_Nullable userdata)
 {
     if (length < sizeof(uint8_t)) {
         return -1;
@@ -2345,6 +2385,11 @@ static int handle_gc_invite_response_reject(const GC_Session *_Nonnull c, GC_Cha
 
     if (type >= GJ_INVALID) {
         type = GJ_INVITE_FAILED;
+    }
+
+    // Other members may have been offline when the password changed. The founder is always right.
+    if (type == GJ_INVALID_PASSWORD && chat->shared_state.version > 0 && !gconn_is_founder(chat, gconn)) {
+        return 0;
     }
 
     chat->connection_state = CS_DISCONNECTED;
@@ -2403,22 +2448,14 @@ static int handle_gc_invite_request(GC_Chat *_Nonnull chat, uint32_t peer_number
         goto FAILED_INVITE;
     }
 
-    if (chat_is_password_protected(chat)) {
+    if (chat_is_password_protected(chat) && !unpack_validate_password(chat, data, length)) {
         invite_error = GJ_INVALID_PASSWORD;
         ret = -2;
+        goto FAILED_INVITE;
+    }
 
-        if (length < sizeof(uint16_t) + MAX_GC_PASSWORD_SIZE) {
-            goto FAILED_INVITE;
-        }
-
-        uint16_t password_length;
-        net_unpack_u16(data, &password_length);
-
-        const uint8_t *password = data + sizeof(uint16_t);
-
-        if (!validate_password(chat, password, password_length)) {
-            goto FAILED_INVITE;
-        }
+    if (!send_gc_held_back_invite_request(chat, gconn)) {
+        return -3;
     }
 
     if (!send_gc_invite_response(chat, gconn)) {
@@ -2868,6 +2905,11 @@ static int handle_gc_peer_info_request(const GC_Chat *_Nonnull chat, uint32_t pe
         return -1;
     }
 
+    if (gconn->needs_password) {
+        LOGGER_DEBUG(chat->log, "Ignoring peer info request from a peer that didn't send the password");
+        return 0;
+    }
+
     if (!send_self_to_peer(chat, gconn)) {
         return -2;
     }
@@ -2932,19 +2974,11 @@ static int handle_gc_peer_info_response(const GC_Session *_Nonnull c, GC_Chat *_
     uint16_t unpacked_len = 0;
 
     if (chat_is_password_protected(chat)) {
-        if (length < sizeof(uint16_t) + MAX_GC_PASSWORD_SIZE) {
+        if (!unpack_validate_password(chat, data, length)) {
             return -5;
         }
 
-        uint16_t password_length;
-        net_unpack_u16(data, &password_length);
-        unpacked_len += sizeof(uint16_t);
-
-        if (!validate_password(chat, data + unpacked_len, password_length)) {
-            return -5;
-        }
-
-        unpacked_len += MAX_GC_PASSWORD_SIZE;
+        unpacked_len += sizeof(uint16_t) + MAX_GC_PASSWORD_SIZE;
     }
 
     if (length <= unpacked_len) {
@@ -2975,6 +3009,11 @@ static int handle_gc_peer_info_response(const GC_Session *_Nonnull c, GC_Chat *_
     }
 
     mem_delete(chat->mem, peer_info);
+
+    if (!send_gc_held_back_invite_request(chat, gconn)) {
+        LOGGER_WARNING(chat->log, "Failed to send invite request");
+        gconn->needs_password = false;
+    }
 
     const bool was_confirmed = gconn->confirmed;
     gconn->confirmed = true;
@@ -5564,7 +5603,21 @@ static bool send_gc_hs_response_ack(const GC_Chat *_Nonnull chat, GC_Connection 
  */
 static int handle_gc_hs_response_ack(const GC_Chat *_Nonnull chat, GC_Connection *_Nonnull gconn)
 {
+    if (gconn->handshaked) {
+        return 0;
+    }
+
     gconn->handshaked = true;  // has to be true before we can send a lossless packet
+
+    // Anyone can do a handshake. Peers that contact us need to send the password first. The founder already
+    // knows it. If we're new, we don't know who is in the group, so we go first.
+    gconn->needs_password = chat_is_password_protected(chat) && chat->shared_state.version > 0
+                            && !gconn_is_founder(chat, gconn)
+                            && gconn->last_handshake_request == 0 && !gconn->confirmed;
+
+    if (gconn->needs_password) {
+        return 0;
+    }
 
     if (!send_gc_invite_request(chat, gconn)) {
         gconn->handshaked = false;
@@ -5927,6 +5980,11 @@ static int handle_gc_handshake_response(const GC_Chat *_Nonnull chat, const IP_P
     GC_Connection *gconn = get_gc_connection(chat, peer_number);
 
     if (gconn == nullptr) {
+        return -1;
+    }
+
+    if (gconn->last_handshake_request == 0) {
+        LOGGER_DEBUG(chat->log, "Got a handshake response we didn't request");
         return -1;
     }
 
@@ -6501,7 +6559,7 @@ static int handle_gc_lossy_packet_decoded(
         }
 
         case GP_INVITE_RESPONSE_REJECT: {
-            return handle_gc_invite_response_reject(c, chat, data, payload_len, userdata);
+            return handle_gc_invite_response_reject(c, chat, gconn, data, payload_len, userdata);
         }
 
         case GP_CUSTOM_PACKET: {
@@ -7787,6 +7845,7 @@ static int create_new_group(const Memory *_Nonnull mem, GC_Session *_Nonnull c, 
     chat->mono_time = m->mono_time;
     chat->last_ping_interval = tm;
     chat->friend_connection_id = -1;
+    chat->inviter = -1;
 
     if (!create_new_chat_ext_keypair(chat)) {
         LOGGER_ERROR(chat->log, "Failed to create extended keypair");
@@ -7861,11 +7920,15 @@ static size_t load_gc_peers(GC_Chat *chat, const GC_SavedPeerInfo *addrs, uint16
             continue;
         }
 
-        add_tcp_relay_global(chat->tcp_conn, &addrs[i].tcp_relay.ip_port, addrs[i].tcp_relay.public_key);
+        int add_tcp_result = -1;
 
-        const int add_tcp_result = add_tcp_relay_connection(chat->tcp_conn, gconn->tcp_connection_num,
-                                   &addrs[i].tcp_relay.ip_port,
-                                   addrs[i].tcp_relay.public_key);
+        if (ipport_isset(&addrs[i].tcp_relay.ip_port)) {
+            add_tcp_relay_global(chat->tcp_conn, &addrs[i].tcp_relay.ip_port, addrs[i].tcp_relay.public_key);
+
+            add_tcp_result = add_tcp_relay_connection(chat->tcp_conn, gconn->tcp_connection_num,
+                             &addrs[i].tcp_relay.ip_port,
+                             addrs[i].tcp_relay.public_key);
+        }
 
         if (add_tcp_result == -1 && !ip_port_is_set) {
             gcc_mark_for_deletion(gconn, chat->tcp_conn, GC_EXIT_TYPE_DISCONNECTED, nullptr, 0);
@@ -7927,6 +7990,7 @@ int gc_group_load(GC_Session *c, Bin_Unpack *bu)
     chat->rng = m->rng;
     chat->last_ping_interval = tm;
     chat->friend_connection_id = -1;
+    chat->inviter = -1;
 
     // Initialise these first, because we may need to log/dealloc things on cleanup.
     chat->moderation.log = m->log;
@@ -8361,6 +8425,41 @@ static bool copy_friend_ip_port_to_gconn(const Messenger *m, int friend_number, 
     return true;
 }
 
+static bool setup_invite_confirmed_connection(const GC_Session *_Nonnull c, GC_Chat *_Nonnull chat,
+        GC_Connection *_Nonnull gconn, int friend_number, const uint8_t *_Nonnull data, uint16_t length)
+{
+    Node_format tcp_relays[GCC_MAX_TCP_SHARED_RELAYS];
+    const int num_nodes = unpack_nodes(tcp_relays, GCC_MAX_TCP_SHARED_RELAYS,
+                                       nullptr, data + ENC_PUBLIC_KEY_SIZE + CHAT_ID_SIZE,
+                                       length - GC_JOIN_DATA_LENGTH, true);
+
+    bool has_ip_port = gcc_ip_port_is_set(gconn);
+    if (!has_ip_port) {
+        has_ip_port = copy_friend_ip_port_to_gconn(c->messenger, friend_number, gconn);
+    }
+    gconn->friend_number = friend_number;
+
+    uint32_t tcp_relays_added = 0;
+
+    if (num_nodes > 0) {
+        tcp_relays_added = add_gc_tcp_relays(chat, gconn, tcp_relays, num_nodes);
+    } else {
+        LOGGER_WARNING(chat->log, "Invite confirm packet did not contain any TCP relays");
+    }
+
+    if (tcp_relays_added == 0 && !has_ip_port) {
+        LOGGER_ERROR(chat->log, "Got invalid connection info from peer");
+        return false;
+    }
+
+    // If this doesn't work, we try again later.
+    add_gc_saved_peers(chat, gconn);
+
+    gconn->pending_handshake_type = HS_INVITE_REQUEST;
+
+    return true;
+}
+
 int handle_gc_invite_confirmed_packet(const GC_Session *c, int friend_number, const uint8_t *data, uint16_t length)
 {
     if (length < GC_JOIN_DATA_LENGTH) {
@@ -8385,40 +8484,38 @@ int handle_gc_invite_confirmed_packet(const GC_Session *c, int friend_number, co
 
     const int peer_number = get_peer_number_of_enc_pk(chat, invite_chat_pk, false);
 
+    if (peer_number == -1 && chat->inviter == friend_number) {
+        chat->inviter = -1;
+
+        // They timed out before they answered.
+        const int added = peer_add(chat, nullptr, invite_chat_pk);
+        GC_Connection *gconn = get_gc_connection(chat, added);
+
+        if (gconn == nullptr) {
+            return -3;
+        }
+
+        if (!setup_invite_confirmed_connection(c, chat, gconn, friend_number, data, length)) {
+            peer_delete(c, chat, added, nullptr);
+            return -5;
+        }
+
+        return 0;
+    }
+
+    if (chat->inviter == friend_number) {
+        chat->inviter = -1;
+    }
+
     GC_Connection *gconn = get_gc_connection(chat, peer_number);
 
     if (gconn == nullptr) {
         return -3;
     }
 
-    Node_format tcp_relays[GCC_MAX_TCP_SHARED_RELAYS];
-    const int num_nodes = unpack_nodes(tcp_relays, GCC_MAX_TCP_SHARED_RELAYS,
-                                       nullptr, data + ENC_PUBLIC_KEY_SIZE + CHAT_ID_SIZE,
-                                       length - GC_JOIN_DATA_LENGTH, true);
-
-    bool has_ip_port = gcc_ip_port_is_set(gconn);
-    if (!has_ip_port) {
-        has_ip_port = copy_friend_ip_port_to_gconn(c->messenger, friend_number, gconn);
-    }
-    gconn->friend_number = friend_number;
-
-    uint32_t tcp_relays_added = 0;
-
-    if (num_nodes > 0) {
-        tcp_relays_added = add_gc_tcp_relays(chat, gconn, tcp_relays, num_nodes);
-    } else {
-        LOGGER_WARNING(chat->log, "Invite confirm packet did not contain any TCP relays");
-    }
-
-    if (tcp_relays_added == 0 && !has_ip_port) {
-        LOGGER_ERROR(chat->log, "Got invalid connection info from peer");
+    if (!setup_invite_confirmed_connection(c, chat, gconn, friend_number, data, length)) {
         return -5;
     }
-
-    // If this doesn't work, we try again later.
-    add_gc_saved_peers(chat, gconn);
-
-    gconn->pending_handshake_type = HS_INVITE_REQUEST;
 
     return 0;
 }
@@ -8527,6 +8624,7 @@ static bool add_inviter(GC_Chat *_Nonnull chat, int32_t friend_number, const uin
 
     // Remember the friend so do_handshakes can get their IP address before they answer.
     gconn->friend_number = friend_number;
+    chat->inviter = friend_number;
     chat->join_type = HJ_PRIVATE;
 
     return true;
