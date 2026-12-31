@@ -34,8 +34,15 @@
 #include "util.h"
 
 /** @brief defines for the array size and timeout for onion announce packets. */
-#define ANNOUNCE_ARRAY_SIZE 256
+#define ANNOUNCE_ARRAY_SIZE 1024
 #define ANNOUNCE_TIMEOUT 10
+
+/** @brief The time between two requests when we search for friends, in milliseconds.
+ *
+ * With many friends, home routers drop most of the requests if we send them all
+ * at once. This makes about 1 Mbit/s.
+ */
+#define ANNOUNCE_FRIEND_REQUEST_INTERVAL 4
 
 typedef struct Onion_Node {
     uint8_t     public_key[CRYPTO_PUBLIC_KEY_SIZE];
@@ -82,6 +89,7 @@ struct Onion_Friend {
     uint8_t temp_secret_key[CRYPTO_SECRET_KEY_SIZE];
 
     uint64_t last_dht_pk_onion_sent;
+    uint32_t dht_pk_onion_interval;
     uint64_t last_dht_pk_dht_sent;
 
     uint64_t last_noreplay;
@@ -128,6 +136,9 @@ struct Onion_Client {
     Onion_Friend    *_Nullable friends_list;
     uint32_t       friends_list_capacity;
     uint32_t       num_friends;
+
+    uint32_t       friends_left;       // how many friends we still search for in this round
+    uint64_t       next_request_time;  // in milliseconds
 
     BS_List        friends_lookup;
 
@@ -681,6 +692,10 @@ static int client_send_announce_request(Onion_Client *_Nonnull onion_c, uint32_t
         return -1;
     }
 
+    if (num != 0) {
+        onion_c->next_request_time += ANNOUNCE_FRIEND_REQUEST_INTERVAL;
+    }
+
     Ip_Ntoa ip_str;
     LOGGER_TRACE(onion_c->logger, "sending onion packet to %s:%d (%02x, %d bytes)",
                  net_ip_ntoa(&dest->ip, &ip_str), net_ntohs(dest->port), request[0], len);
@@ -864,6 +879,18 @@ static int client_add_to_list(Onion_Client *_Nonnull onion_c, uint32_t num, cons
     }
 
     node_list[index].path_used = path_used;
+
+    // Send the first ping ID from a new node back at once. It then stores us
+    // in one round trip. Later ones wait for the interval, or a node that never
+    // stores us could keep us sending.
+    if (num == 0 && !stored && is_stored == 0
+            && client_send_announce_request(onion_c, 0, &node_list[index].ip_port, node_list[index].public_key,
+                                            node_list[index].ping_id, path_used) == 0) {
+        node_list[index].last_pinged = mono_time_get(onion_c->mono_time);
+        ++node_list[index].pings_since_last_response;
+        onion_c->last_announce = mono_time_get(onion_c->mono_time);
+    }
+
     return 0;
 }
 
@@ -1761,6 +1788,7 @@ int onion_set_friend_online(Onion_Client *onion_c, int friend_num, bool is_onlin
     if (!is_online) {
         onion_c->friends_list[friend_num].last_noreplay = 0;
         onion_c->friends_list[friend_num].run_count = 0;
+        onion_c->friends_list[friend_num].dht_pk_onion_interval = 0;
     }
 
     return 0;
@@ -1791,6 +1819,34 @@ static void populate_path_nodes(Onion_Client *_Nonnull onion_c)
 
 /* Max exponent when calculating the announce request interval */
 #define MAX_RUN_COUNT_EXPONENT 12
+
+/** @brief Tell an offline friend our DHT public key.
+ *
+ * They need it to connect to us.
+ */
+static void do_friend_dht_pk(Onion_Client *_Nonnull onion_c, uint32_t friendnum)
+{
+    Onion_Friend *o_friend = &onion_c->friends_list[friendnum];
+
+    if (!o_friend->is_valid || o_friend->is_online) {
+        return;
+    }
+
+    const uint64_t tm = mono_time_get(onion_c->mono_time);
+
+    if (mono_time_is_timeout(onion_c->mono_time, o_friend->last_dht_pk_onion_sent, o_friend->dht_pk_onion_interval)
+            && send_dhtpk_announce(onion_c, friendnum, 0) >= 1) {
+        o_friend->last_dht_pk_onion_sent = tm;
+        // It may get lost, so we don't wait long at first.
+        o_friend->dht_pk_onion_interval = min_u32(max_u32(ONION_DHTPK_MIN_SEND_INTERVAL, o_friend->dht_pk_onion_interval * 2),
+                                          ONION_DHTPK_SEND_INTERVAL);
+    }
+
+    if (mono_time_is_timeout(onion_c->mono_time, o_friend->last_dht_pk_dht_sent, DHT_DHTPK_SEND_INTERVAL)
+            && send_dhtpk_announce(onion_c, friendnum, 1) >= 1) {
+        o_friend->last_dht_pk_dht_sent = tm;
+    }
+}
 
 static void do_friend(Onion_Client *_Nonnull onion_c, uint32_t friendnum)
 {
@@ -1823,21 +1879,6 @@ static void do_friend(Onion_Client *_Nonnull onion_c, uint32_t friendnum)
     }
 
     assert(interval >= ANNOUNCE_FRIEND_NEW_INTERVAL); // an int overflow would be devastating
-
-    /* send packets to friend telling them our DHT public key. */
-    if (mono_time_is_timeout(onion_c->mono_time, onion_c->friends_list[friendnum].last_dht_pk_onion_sent,
-                             ONION_DHTPK_SEND_INTERVAL)) {
-        if (send_dhtpk_announce(onion_c, friendnum, 0) >= 1) {
-            onion_c->friends_list[friendnum].last_dht_pk_onion_sent = tm;
-        }
-    }
-
-    if (mono_time_is_timeout(onion_c->mono_time, onion_c->friends_list[friendnum].last_dht_pk_dht_sent,
-                             DHT_DHTPK_SEND_INTERVAL)) {
-        if (send_dhtpk_announce(onion_c, friendnum, 1) >= 1) {
-            onion_c->friends_list[friendnum].last_dht_pk_dht_sent = tm;
-        }
-    }
 
     uint16_t count = 0;  // number of alive path nodes
 
@@ -2164,9 +2205,27 @@ Onion_Connection_Status onion_connection_status(const Onion_Client *onion_c)
     return ONION_CONNECTION_STATUS_NONE;
 }
 
+/** @brief Search for the next friends, but don't send too much at once. */
+static void do_friend_searches(Onion_Client *_Nonnull onion_c)
+{
+    const uint64_t now = mono_time_get_ms(onion_c->mono_time);
+
+    // We may have fewer friends now than at the start of the round.
+    onion_c->friends_left = min_u32(onion_c->friends_left, onion_c->num_friends);
+
+    while (onion_c->friends_left > 0 && onion_c->next_request_time <= now) {
+        do_friend(onion_c, onion_c->num_friends - onion_c->friends_left);
+        --onion_c->friends_left;
+    }
+
+    // Don't save up the time that we didn't need.
+    onion_c->next_request_time = max_u64(onion_c->next_request_time, now);
+}
+
 void do_onion_client(Onion_Client *onion_c)
 {
     if (onion_c->last_run == mono_time_get(onion_c->mono_time)) {
+        do_friend_searches(onion_c);
         return;
     }
 
@@ -2199,9 +2258,15 @@ void do_onion_client(Onion_Client *onion_c)
 
     if (onion_paths_work(onion_c)) {
         for (uint32_t i = 0; i < onion_c->num_friends; ++i) {
-            do_friend(onion_c, i);
+            do_friend_dht_pk(onion_c, i);
+        }
+
+        if (onion_c->friends_left == 0) {
+            onion_c->friends_left = onion_c->num_friends;
         }
     }
+
+    do_friend_searches(onion_c);
 
     if (onion_c->last_run == 0) {
         onion_c->first_run = mono_time_get(onion_c->mono_time);

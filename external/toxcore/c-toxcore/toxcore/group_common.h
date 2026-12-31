@@ -158,6 +158,7 @@ typedef struct GC_Connection {
     uint8_t     pending_handshake_type;
     bool        is_pending_handshake_response;
     bool        is_oob_handshake;
+    bool        needs_password;  /* true if this peer contacted us, but didn't send the group password yet */
 
     uint64_t    last_key_rotation;  /* the last time we rotated session keys for this peer */
     bool        pending_key_rotation_request;
@@ -352,6 +353,7 @@ typedef struct GC_Chat {
 
     int32_t     saved_invites[MAX_GC_SAVED_INVITES];
     uint8_t     saved_invites_index;
+    int32_t     inviter;  // friend whose invite we accepted; -1 once they answered
 
     /** A list of recently seen peers in case we disconnect from a private group.
      * Peers are added once they're confirmed, and only if there are vacant
