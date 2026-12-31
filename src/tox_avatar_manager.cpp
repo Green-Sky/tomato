@@ -146,6 +146,14 @@ void ToxAvatarManager::addAvatarFileToContact(const Contact4 c, const ToxKey& ke
 	if (std::filesystem::is_regular_file(file_path + ".qoi")) {
 		file_path += ".qoi";
 		file_ext = ".qoi";
+	} else if (std::filesystem::is_regular_file(file_path + ".webp")) {
+		// legacy fallback
+		file_path += ".webp";
+		file_ext = ".webp";
+	} else if (std::filesystem::is_regular_file(file_path + ".bmp")) {
+		// legacy fallback
+		file_path += ".bmp";
+		file_ext = ".bmp";
 	} else if (std::filesystem::is_regular_file(file_path + ".png")) {
 		// legacy fallback
 		file_path += ".png";
