@@ -58,3 +58,55 @@ ImageLoaderI::ImageResult ImageLoaderI::ImageResult::scale(int32_t w, int32_t h)
 
 	return new_image;
 }
+
+std::string_view detectImageExt(const uint8_t* data, uint64_t data_size) {
+	if (data == nullptr || data_size == 0) {
+		return ".<unk>";
+	}
+
+	if (
+		data_size >= 4 &&
+		data[0] == 'q' && data[1] == 'o' && data[2] == 'i' && data[3] == 'f'
+	) {
+		return ".qoi";
+	}
+
+	if (
+		data_size >= 8 &&
+		data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G' &&
+		data[4] == 0x0D && data[5] == 0x0A && data[6] == 0x1A && data[7] == 0x0A
+	) {
+		return ".png";
+	}
+
+	if (
+		data_size >= 3 &&
+		data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF
+	) {
+		return ".jpg";
+	}
+
+	if (
+		data_size >= 4 &&
+		data[0] == 'G' && data[1] == 'I' && data[2] == 'F' && data[3] == '8'
+	) {
+		return ".gif";
+	}
+
+	if (
+		data_size >= 2 &&
+		data[0] == 'B' && data[1] == 'M'
+	) {
+		return ".bmp";
+	}
+
+	if (
+		data_size >= 12 &&
+		data[0] == 'R' && data[1] == 'I' && data[2] == 'F' && data[3] == 'F' &&
+		data[8] == 'W' && data[9] == 'E' && data[10] == 'B' && data[11] == 'P'
+	) {
+		return ".webp";
+	}
+
+	return ".<unk>";
+}

@@ -17,6 +17,8 @@
 #include <solanaceae/util/utils.hpp>
 #include <solanaceae/file/file2.hpp>
 
+#include "./image_loader.hpp"
+
 #include <filesystem>
 #include <string_view>
 
@@ -29,6 +31,34 @@
 
 namespace Components {
 	struct TagAvatarImageHandled {};
+}
+
+// detects image file extension from the first bytes of an object's data.
+static std::string_view detectImageExtFromObj(ObjectHandle o) {
+	if (!o.all_of<ObjComp::F::TagLocalHaveAll>()) {
+		return ".<unk>";
+	}
+
+	if (!o.all_of<ObjComp::Ephemeral::BackendFile2>()) {
+		return ".<unk>";
+	}
+	auto* file_backend = o.get<ObjComp::Ephemeral::BackendFile2>().ptr;
+	if (file_backend == nullptr) {
+		return ".<unk>";
+	}
+
+	auto file2 = file_backend->file2(o, StorageBackendIFile2::FILE2_READ);
+	if (!file2 || !file2->isGood() || !file2->can_read) {
+		return ".<unk>";
+	}
+
+	// check only needs up to 12 bytes
+	auto read_data = file2->read(12, 0);
+	if (read_data.ptr == nullptr || read_data.size == 0) {
+		return ".<unk>";
+	}
+
+	return detectImageExt(read_data.ptr, read_data.size);
 }
 
 ToxAvatarManager::ToxAvatarManager(
@@ -255,6 +285,12 @@ void ToxAvatarManager::checkObj(ObjectHandle o) {
 
 	if (o.all_of<ObjComp::F::TagLocalHaveAll>()) {
 		std::cout << "TAM: full avatar received\n";
+
+		const auto ext = detectImageExtFromObj(o);
+		// TODO: add backend renaming
+		auto& local_info = o.get<ObjComp::F::SingleInfoLocal>();
+		std::filesystem::rename(local_info.file_path, local_info.file_path + std::string(ext));
+		local_info.file_path += ext;
 
 		// old code no longer works, we already have the object (right here lol)
 

@@ -42,3 +42,4 @@ struct ImageEncoderI {
 	virtual std::vector<uint8_t> encodeToMemoryRGBA(const ImageResult& input_image, const std::map<std::string, float>& extra_options = {}) = 0;
 };
 
+std::string_view detectImageExt(const uint8_t* data, uint64_t data_size);
